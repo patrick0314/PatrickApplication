@@ -327,6 +327,7 @@ const LarpModule = {
       content: content,
       photos: photos,
       isSpoiler: !!row.is_spoiler,
+      isPlayedOnly: !!row.is_played_only,
       createdAt: row.created_at
     };
   },
@@ -341,7 +342,7 @@ const LarpModule = {
     const ratingStory = Number(review.ratingStory !== undefined ? review.ratingStory : ratingOverall).toFixed(1);
 
     const ratingsHeader = `<!--ratings:{"logic":${ratingLogic},"story":${ratingStory},"overall":${ratingOverall}}-->`;
-    const finalContent = `${ratingsHeader}\n${review.content || ''}`;
+    const finalContent = review.isPlayedOnly ? (review.content || '') : `${ratingsHeader}\n${review.content || ''}`;
 
     return {
       id: review.id,
@@ -351,10 +352,11 @@ const LarpModule = {
       user_avatar: review.userAvatar || '',
       played_date: playedDate,
       character: review.character || '',
-      rating: parseFloat(ratingOverall),
+      rating: review.isPlayedOnly ? 0 : parseFloat(ratingOverall),
       content: finalContent,
       photos: Array.isArray(review.photos) ? review.photos : [],
       is_spoiler: !!review.isSpoiler,
+      is_played_only: !!review.isPlayedOnly,
       created_at: review.createdAt || new Date().toISOString()
     };
   },
@@ -1202,27 +1204,33 @@ const LarpModule = {
           </div>
 
           <div class="flex items-center space-x-1 shrink-0">
-            <!-- Stars & Score -->
-            <div class="text-right">
-              <div class="flex items-center justify-end space-x-1 text-xs text-amber-500 font-black tracking-tight" title="總和體驗：${overallNum} 顆星">
-                <span>${starString}</span>
-                <span class="text-[10px] font-bold text-amber-600 dark:text-amber-400">(${overallNum})</span>
+            ${rev.isPlayedOnly ? `
+              <span class="px-2 py-0.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-400 border border-emerald-200/60 dark:border-emerald-800/50 text-[10px] font-extrabold">
+                ✅ 已遊玩
+              </span>
+            ` : `
+              <!-- Stars & Score -->
+              <div class="text-right">
+                <div class="flex items-center justify-end space-x-1 text-xs text-amber-500 font-black tracking-tight" title="總和體驗：${overallNum} 顆星">
+                  <span>${starString}</span>
+                  <span class="text-[10px] font-bold text-amber-600 dark:text-amber-400">(${overallNum})</span>
+                </div>
+                <div class="flex items-center justify-end space-x-1 text-[9px] font-bold mt-0.5">
+                  <span class="text-blue-600 dark:text-blue-400">🧩 ${logicNum}</span>
+                  <span class="text-slate-300 dark:text-slate-700">·</span>
+                  <span class="text-purple-600 dark:text-purple-400">🎭 ${storyNum}</span>
+                  <span class="text-slate-300 dark:text-slate-700">·</span>
+                  <span class="text-amber-600 dark:text-amber-400">⭐ ${overallNum}</span>
+                </div>
               </div>
-              <div class="flex items-center justify-end space-x-1 text-[9px] font-bold mt-0.5">
-                <span class="text-blue-600 dark:text-blue-400">🧩 ${logicNum}</span>
-                <span class="text-slate-300 dark:text-slate-700">·</span>
-                <span class="text-purple-600 dark:text-purple-400">🎭 ${storyNum}</span>
-                <span class="text-slate-300 dark:text-slate-700">·</span>
-                <span class="text-amber-600 dark:text-amber-400">⭐ ${overallNum}</span>
-              </div>
-            </div>
+            `}
 
             <!-- Owner Edit Review Button -->
             ${canEdit ? `
               <button 
                 onclick="event.stopPropagation(); LarpModule.openEditReviewModal('${rev.id}')"
                 class="tap-scale p-1 rounded-lg text-slate-400 hover:text-indigo-500 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 transition"
-                title="編輯我的心得"
+                title="${rev.isPlayedOnly ? '補寫評分與心得' : '編輯我的心得'}"
               >
                 <i data-lucide="edit-3" class="w-3.5 h-3.5"></i>
               </button>
@@ -1233,7 +1241,7 @@ const LarpModule = {
               <button 
                 onclick="event.stopPropagation(); LarpModule.deleteReview('${rev.id}')"
                 class="tap-scale p-1 rounded-lg text-slate-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-950/40 transition"
-                title="${canEdit ? '移除我的心得' : '管理員：移除此心得'}"
+                title="${canEdit ? '移除我的紀錄' : '管理員：移除此紀錄'}"
               >
                 <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
               </button>
@@ -1241,8 +1249,17 @@ const LarpModule = {
           </div>
         </div>
 
-        <!-- Review Content (with Spoiler Shield) -->
-        ${rev.isSpoiler && !isSpoilerRevealed ? `
+        <!-- Review Content (with Spoiler Shield or Played-Only Prompt) -->
+        ${rev.isPlayedOnly ? `
+          <div class="flex items-center justify-between text-[11px] text-slate-400 dark:text-slate-500 pt-0.5">
+            <span>已完成遊玩（尚未填寫評分與心得）</span>
+            ${canEdit ? `
+              <button onclick="LarpModule.openEditReviewModal('${rev.id}')" class="text-emerald-600 dark:text-emerald-400 font-bold tap-scale">
+                + 補寫心得
+              </button>
+            ` : ''}
+          </div>
+        ` : rev.isSpoiler && !isSpoilerRevealed ? `
           <div 
             onclick="LarpModule.revealSpoiler('${rev.id}')"
             class="p-3 rounded-xl bg-amber-50/80 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900/50 cursor-pointer text-center space-y-1 transition hover:bg-amber-100/60"
@@ -2063,7 +2080,7 @@ const LarpModule = {
   },
 
   calcAverageRatings(script) {
-    const reviews = script?.reviews || [];
+    const reviews = (script?.reviews || []).filter(r => !r.isPlayedOnly);
     if (reviews.length === 0) return { overall: '?', logic: '?', story: '?' };
 
     const sumOverall = reviews.reduce((sum, r) => sum + (Number(r.ratingOverall !== undefined ? r.ratingOverall : r.rating) || 0), 0);
@@ -2358,6 +2375,7 @@ const LarpModule = {
       content: content,
       photos: [...this.state.tempReviewPhotos],
       isSpoiler: isSpoiler,
+      isPlayedOnly: false,
       createdAt: existingRev ? existingRev.createdAt : new Date().toISOString()
     };
 
