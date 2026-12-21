@@ -166,7 +166,7 @@ const PokelidsModule = {
     const settings = StorageManager.get('settings', { userName: 'default' });
     const name = (settings && settings.userName && settings.userName !== 'default')
       ? settings.userName
-      : '訪客';
+      : '成員';
     return name;
   },
 
@@ -1128,11 +1128,6 @@ const PokelidsModule = {
                 <label class="text-[11px] font-bold text-slate-500 dark:text-slate-400">
                   打卡人 ${isGoogle && !existing ? '<span class="text-emerald-500">· Google</span>' : ''}
                 </label>
-                ${!isGoogle && !existing ? `
-                  <button type="button" onclick="PokelidsModule.closeCheckinModal(); AuthManager.openAuthModal()" class="text-[10px] font-bold text-indigo-600 dark:text-indigo-400">
-                    Google登入
-                  </button>
-                ` : ''}
               </div>
               <input
                 type="text"

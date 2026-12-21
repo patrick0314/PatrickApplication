@@ -27,19 +27,15 @@ const SettingsModule = {
           <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">帳號身分、個人偏好與手機安裝</p>
         </div>
 
-        <!-- Account Identity Card: Google Sign-In vs Guest Mode -->
+        <!-- Account Identity Card: Google Account -->
         <div class="rounded-3xl bg-white dark:bg-slate-800/90 p-5 border border-slate-100 dark:border-slate-800 shadow-sm space-y-4">
           <div class="flex items-center justify-between">
             <div class="flex items-center space-x-2">
               <i data-lucide="user-check" class="w-4 h-4 text-indigo-500"></i>
-              <h2 class="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">登入身分與名稱</h2>
+              <h2 class="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">Google 帳號與暱稱</h2>
             </div>
-            <span class="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold ${
-              isGoogle
-                ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400'
-                : 'bg-slate-100 dark:bg-slate-700/80 text-slate-500 dark:text-slate-300'
-            }">
-              ${isGoogle ? '🔵 Google 成員' : '👤 訪客模式'}
+            <span class="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400">
+              ${isGoogle ? '🔵 Google 已登入' : '請先登入 Google'}
             </span>
           </div>
 
@@ -56,7 +52,7 @@ const SettingsModule = {
                 </div>
               </div>
               <button
-                onclick="AuthManager.signOutToGuest()"
+                onclick="AuthManager.signOut()"
                 class="shrink-0 px-3 py-1.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[11px] font-bold text-slate-600 dark:text-slate-300 hover:text-red-500 tap-scale"
               >
                 登出
@@ -65,7 +61,7 @@ const SettingsModule = {
           ` : `
             <div class="p-3.5 rounded-2xl bg-indigo-50/60 dark:bg-indigo-950/30 border border-indigo-200/60 dark:border-indigo-800/40 space-y-2.5 text-center">
               <p class="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
-                使用 <strong>Google 帳號登入</strong> 後，您會出現在成員清單中，朋友打卡寶可夢井蓋時即可直接 <strong>@ 標記您</strong>！
+                請使用 <strong>Google 帳號登入</strong> 以啟用雲端同步與 @ 標記旅伴功能
               </p>
               <div id="settings-google-signin-btn" class="flex justify-center min-h-[42px]"></div>
             </div>
@@ -73,7 +69,7 @@ const SettingsModule = {
 
           <div>
             <label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-              ${isGoogle ? '對外顯示與被 @ 的自訂暱稱' : '訪客自訂名稱 (預設為 default)'}
+              對外顯示與被 @ 的自訂暱稱
             </label>
             <div class="flex space-x-2">
               <input 

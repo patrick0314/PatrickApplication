@@ -1,17 +1,17 @@
 /**
  * My App - Authentication & Member Directory Manager
- * Supports two identity modes:
- *   1. Google Sign-In (Google Identity Services) -> registers into Google Drive users_db.json
- *      so friends can @ tag each other during Poké Lids check-ins.
- *   2. Guest Mode -> custom nickname without requiring Google login.
+ * Mandatory Google Sign-In (Google Identity Services).
+ * Registers signed-in members into Google Drive users_db.json so friends can
+ * @ tag each other during Poké Lids check-ins.
  */
 const AuthManager = {
   GOOGLE_CLIENT_ID: '372326235102-2kuafp1v9mvv5djqfmc70hjuruomuqa3.apps.googleusercontent.com',
   USER_KEY: 'auth_user_v1',
+  USER_COOKIE: 'myapp_auth_user_v1',
   MEMBERS_KEY: 'auth_members_v1',
 
   state: {
-    user: null,         // null (Guest) or { googleId, name, nickname, avatar }
+    user: null,         // { googleId, name, nickname, avatar }
     members: [],        // [{ googleId, name, nickname, avatar, updatedAt }]
     gisInitialized: false,
     syncingMembers: false
@@ -21,10 +21,24 @@ const AuthManager = {
     this.loadLocal();
     this.fetchMembers(false);
     this.initGisWhenReady();
+    this.enforceLoginGate();
   },
 
   loadLocal() {
-    const savedUser = StorageManager.get(this.USER_KEY, null);
+    let savedUser = StorageManager.get(this.USER_KEY, null);
+    // Cookie fallback for mobile PWA background storage eviction
+    if ((!savedUser || !savedUser.googleId) && StorageManager.getCookie) {
+      const rawCookie = StorageManager.getCookie(this.USER_COOKIE);
+      if (rawCookie) {
+        try {
+          const parsed = JSON.parse(rawCookie);
+          if (parsed && parsed.googleId) {
+            savedUser = parsed;
+            StorageManager.set(this.USER_KEY, savedUser);
+          }
+        } catch (e) {}
+      }
+    }
     this.state.user = (savedUser && savedUser.googleId) ? savedUser : null;
 
     const savedMembers = StorageManager.get(this.MEMBERS_KEY, []);
@@ -34,8 +48,14 @@ const AuthManager = {
   saveLocalUser() {
     if (this.state.user) {
       StorageManager.set(this.USER_KEY, this.state.user);
+      if (StorageManager.setCookie) {
+        StorageManager.setCookie(this.USER_COOKIE, JSON.stringify(this.state.user));
+      }
     } else {
       StorageManager.remove(this.USER_KEY);
+      if (StorageManager.setCookie) {
+        StorageManager.setCookie(this.USER_COOKIE, '', -1);
+      }
     }
   },
 
@@ -58,7 +78,7 @@ const AuthManager = {
     const settings = StorageManager.get('settings', { userName: 'default' });
     return (settings && settings.userName && settings.userName !== 'default')
       ? settings.userName
-      : '訪客';
+      : '成員';
   },
 
   getMembers() {
@@ -85,14 +105,14 @@ const AuthManager = {
     }
   },
 
-  initGisWhenReady(retries = 25) {
+  initGisWhenReady(retries = 30) {
     if (this.state.gisInitialized) return true;
     if (window.google && google.accounts && google.accounts.id) {
       google.accounts.id.initialize({
         client_id: this.GOOGLE_CLIENT_ID,
         callback: (res) => this.handleGoogleCredential(res),
         auto_select: false,
-        cancel_on_tap_outside: true
+        cancel_on_tap_outside: false
       });
       this.state.gisInitialized = true;
       return true;
@@ -103,7 +123,7 @@ const AuthManager = {
     return false;
   },
 
-  mountGoogleButton(containerId, options = {}, retries = 25) {
+  mountGoogleButton(containerId, options = {}, retries = 30) {
     const el = document.getElementById(containerId);
     if (!el) return;
 
@@ -120,7 +140,7 @@ const AuthManager = {
         text: 'signin_with',
         shape: 'pill',
         locale: 'zh_TW',
-        width: Math.min(320, Math.max(220, el.offsetWidth || 280)),
+        width: Math.min(300, Math.max(240, el.offsetWidth || 280)),
         ...options
       });
       return;
@@ -129,12 +149,85 @@ const AuthManager = {
     if (retries > 0) {
       if (!el.dataset.loadingShown) {
         el.dataset.loadingShown = '1';
-        el.innerHTML = `<div class="py-2.5 text-center text-[11px] text-slate-400">正在載入 Google 登入按鈕...</div>`;
+        el.innerHTML = `<div class="py-3 text-center text-xs text-slate-400">正在載入 Google 登入按鈕...</div>`;
       }
       setTimeout(() => this.mountGoogleButton(containerId, options, retries - 1), 250);
     } else {
-      el.innerHTML = `<div class="py-2 text-center text-[11px] text-amber-500 font-semibold">無法載入 Google 登入服務（請確認網路連線）</div>`;
+      el.innerHTML = `
+        <div class="space-y-2 text-center">
+          <p class="text-xs text-amber-500 font-semibold">無法載入 Google 登入服務，請確認網路連線</p>
+          <button onclick="location.reload()" class="px-4 py-2 rounded-xl bg-indigo-600 text-white text-xs font-bold tap-scale">重新整理</button>
+        </div>
+      `;
     }
+  },
+
+  // =========================================================================
+  // Mandatory First-Time Login Gate (No Guest Mode)
+  // =========================================================================
+  enforceLoginGate() {
+    if (this.isGoogleLoggedIn()) {
+      this.hideLoginGate();
+    } else {
+      this.showLoginGate();
+    }
+  },
+
+  showLoginGate() {
+    if (document.getElementById('global-login-gate')) return;
+
+    const gate = document.createElement('div');
+    gate.id = 'global-login-gate';
+    gate.className = 'fixed inset-0 z-[80] flex items-center justify-center p-5 bg-slate-50 dark:bg-[#0b0f19] fade-in';
+    gate.innerHTML = `
+      <div class="w-full max-w-sm rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 shadow-2xl p-7 text-center space-y-6">
+        <!-- App Brand Emblem -->
+        <div class="flex flex-col items-center space-y-3">
+          <div class="w-16 h-16 rounded-3xl bg-gradient-to-tr from-indigo-700 via-indigo-600 to-violet-500 flex items-center justify-center text-white shadow-xl shadow-indigo-600/30">
+            <i data-lucide="app-window" class="w-8 h-8"></i>
+          </div>
+          <div class="space-y-1">
+            <h1 class="text-xl font-black tracking-tight text-slate-900 dark:text-white">歡迎使用 My App</h1>
+            <p class="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+              初次使用請先登入 Google 帳號<br>即可同步雲端紀錄、打卡實拍照與 @ 標記同行旅伴
+            </p>
+          </div>
+        </div>
+
+        <!-- Feature Highlights -->
+        <div class="grid grid-cols-3 gap-2 text-[10px] font-bold text-slate-500 dark:text-slate-400">
+          <div class="p-2.5 rounded-2xl bg-slate-50 dark:bg-slate-800/70 space-y-1">
+            <div class="text-base">📜</div>
+            <div>劇本殺紀錄</div>
+          </div>
+          <div class="p-2.5 rounded-2xl bg-slate-50 dark:bg-slate-800/70 space-y-1">
+            <div class="text-base">🗺️</div>
+            <div>寶可夢井蓋</div>
+          </div>
+          <div class="p-2.5 rounded-2xl bg-slate-50 dark:bg-slate-800/70 space-y-1">
+            <div class="text-base">🎲</div>
+            <div>多人桌遊房</div>
+          </div>
+        </div>
+
+        <!-- Official Google Sign-In Button -->
+        <div class="pt-1 space-y-3">
+          <div id="login-gate-google-btn" class="flex justify-center min-h-[48px]"></div>
+          <p class="text-[10px] text-slate-400 dark:text-slate-500 leading-relaxed">
+            僅取用基本名稱與頭像作身分識別，不會存取您個人的 Google 雲端硬碟。
+          </p>
+        </div>
+      </div>
+    `;
+
+    document.body.appendChild(gate);
+    if (window.lucide) lucide.createIcons();
+    this.mountGoogleButton('login-gate-google-btn');
+  },
+
+  hideLoginGate() {
+    const gate = document.getElementById('global-login-gate');
+    if (gate) gate.remove();
   },
 
   async handleGoogleCredential(response) {
@@ -156,17 +249,17 @@ const AuthManager = {
       avatar: payload.picture || ''
     };
 
-    // Save locally immediately for responsive UX
+    // Save locally immediately & unlock app
     this.state.user = googleUser;
     this.saveLocalUser();
 
-    // Sync nickname to App settings
     const settings = StorageManager.get('settings', { theme: 'system', userName: 'default' });
     settings.userName = googleUser.nickname;
     StorageManager.set('settings', settings);
 
+    this.hideLoginGate();
     this.closeAuthModal();
-    App.showToast(`✅ 歡迎 ${googleUser.nickname}！已使用 Google 登入`, 'success');
+    App.showToast(`✅ 歡迎 ${googleUser.nickname}！登入成功`, 'success');
     this.notifyAuthChanged();
 
     // Register / sync with Google Drive users_db.json
@@ -197,7 +290,6 @@ const AuthManager = {
       this.notifyAuthChanged();
     } catch (err) {
       console.warn('[Auth] Failed to register user in Google Drive:', err);
-      // Still add self into local member list fallback
       this.upsertLocalMember(googleUser);
       if (err && err.message && err.message.includes('Unknown POST action')) {
         App.showToast('提醒：請將新版 Code.gs 更新部署至 Apps Script 以啟用雲端成員名冊', 'info');
@@ -224,12 +316,14 @@ const AuthManager = {
       if (res && Array.isArray(res.users)) {
         this.state.members = res.users;
         this.saveLocalMembers();
-        // If current Google user exists on cloud with updated nickname, keep synced
         if (this.isGoogleLoggedIn()) {
           const me = res.users.find(u => String(u.googleId) === String(this.state.user.googleId));
           if (me && me.nickname && me.nickname !== this.state.user.nickname) {
             this.state.user.nickname = me.nickname;
             this.saveLocalUser();
+            const settings = StorageManager.get('settings', { theme: 'system', userName: 'default' });
+            settings.userName = me.nickname;
+            StorageManager.set('settings', settings);
           }
         }
         window.dispatchEvent(new CustomEvent('myapp:members-updated'));
@@ -277,15 +371,16 @@ const AuthManager = {
     this.notifyAuthChanged();
   },
 
-  signOutToGuest() {
+  signOut() {
     this.state.user = null;
     this.saveLocalUser();
     if (window.google && google.accounts && google.accounts.id) {
       try { google.accounts.id.disableAutoSelect(); } catch (e) {}
     }
     this.closeAuthModal();
-    App.showToast('已登出 Google，切換回訪客模式', 'info');
+    App.showToast('已登出 Google 帳號', 'info');
     this.notifyAuthChanged();
+    this.showLoginGate();
   },
 
   notifyAuthChanged() {
@@ -308,16 +403,19 @@ const AuthManager = {
   },
 
   // =========================================================================
-  // Global Account / Login Modal (Accessible from Header & Poké Lids)
+  // Account Profile Modal (Accessible from Header Avatar)
   // =========================================================================
   openAuthModal() {
+    if (!this.isGoogleLoggedIn()) {
+      this.showLoginGate();
+      return;
+    }
+
     const existing = document.getElementById('global-auth-modal');
     if (existing) existing.remove();
 
-    const isGoogle = this.isGoogleLoggedIn();
     const user = this.state.user;
-    const settings = StorageManager.get('settings', { userName: 'default' });
-    const currentNick = isGoogle ? (user.nickname || user.name) : (settings.userName === 'default' ? '' : settings.userName);
+    const currentNick = user.nickname || user.name || '';
 
     const modal = document.createElement('div');
     modal.id = 'global-auth-modal';
@@ -327,10 +425,8 @@ const AuthManager = {
         <!-- Header -->
         <div class="px-5 py-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
           <div class="flex items-center space-x-2">
-            <span class="text-base">${isGoogle ? '🔵' : '👤'}</span>
-            <h3 class="text-sm font-black text-slate-900 dark:text-white">
-              ${isGoogle ? 'Google 成員帳號' : '登入 / 切換身分'}
-            </h3>
+            <span class="text-base">🔵</span>
+            <h3 class="text-sm font-black text-slate-900 dark:text-white">Google 成員帳號</h3>
           </div>
           <button onclick="AuthManager.closeAuthModal()" class="p-1.5 rounded-xl text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 tap-scale">
             <i data-lucide="x" class="w-5 h-5"></i>
@@ -339,92 +435,48 @@ const AuthManager = {
 
         <!-- Body -->
         <div class="p-5 space-y-4">
-          ${isGoogle ? `
-            <!-- Logged-in Google Profile -->
-            <div class="p-4 rounded-2xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200/70 dark:border-emerald-800/50 flex items-center gap-3.5">
-              ${user.avatar
-                ? `<img src="${this.escapeHtml(user.avatar)}" alt="" referrerpolicy="no-referrer" class="w-12 h-12 rounded-full ring-2 ring-emerald-500/60 shrink-0" />`
-                : `<div class="w-12 h-12 rounded-full bg-emerald-500 text-white font-black flex items-center justify-center shrink-0">${this.escapeHtml((user.nickname || 'G').slice(0, 1))}</div>`
-              }
-              <div class="min-w-0 flex-1">
-                <div class="flex items-center gap-1.5">
-                  <span class="text-sm font-black text-slate-900 dark:text-white truncate">${this.escapeHtml(user.nickname || user.name)}</span>
-                  <span class="px-1.5 py-0.5 rounded-md bg-emerald-500 text-white text-[9px] font-extrabold shrink-0">Google 已登入</span>
-                </div>
-                <p class="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                  朋友打卡時可直接 @ 標記您
-                </p>
+          <div class="p-4 rounded-2xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200/70 dark:border-emerald-800/50 flex items-center gap-3.5">
+            ${user.avatar
+              ? `<img src="${this.escapeHtml(user.avatar)}" alt="" referrerpolicy="no-referrer" class="w-12 h-12 rounded-full ring-2 ring-emerald-500/60 shrink-0" />`
+              : `<div class="w-12 h-12 rounded-full bg-emerald-500 text-white font-black flex items-center justify-center shrink-0">${this.escapeHtml((currentNick || 'G').slice(0, 1))}</div>`
+            }
+            <div class="min-w-0 flex-1">
+              <div class="flex items-center gap-1.5">
+                <span class="text-sm font-black text-slate-900 dark:text-white truncate">${this.escapeHtml(currentNick)}</span>
+                <span class="px-1.5 py-0.5 rounded-md bg-emerald-500 text-white text-[9px] font-extrabold shrink-0">Google 已登入</span>
               </div>
+              <p class="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                朋友打卡時可直接 @ 標記您
+              </p>
             </div>
+          </div>
 
-            <!-- Customize Display Nickname -->
-            <div class="space-y-1.5">
-              <label class="block text-[11px] font-bold text-slate-500 dark:text-slate-400">對外顯示與被 @ 的暱稱</label>
-              <div class="flex gap-2">
-                <input
-                  type="text"
-                  id="auth-modal-nickname"
-                  value="${this.escapeHtml(currentNick)}"
-                  placeholder="輸入大家習慣叫您的暱稱..."
-                  class="flex-1 px-3.5 py-2.5 rounded-2xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
-                />
-                <button
-                  onclick="AuthManager.saveNicknameFromModal()"
-                  class="px-4 py-2.5 rounded-2xl bg-indigo-600 text-white text-xs font-extrabold tap-scale shrink-0"
-                >
-                  更新
-                </button>
-              </div>
+          <div class="space-y-1.5">
+            <label class="block text-[11px] font-bold text-slate-500 dark:text-slate-400">對外顯示與被 @ 的暱稱</label>
+            <div class="flex gap-2">
+              <input
+                type="text"
+                id="auth-modal-nickname"
+                value="${this.escapeHtml(currentNick)}"
+                placeholder="輸入大家習慣叫您的暱稱..."
+                onkeydown="if(event.key==='Enter') AuthManager.saveNicknameFromModal()"
+                class="flex-1 px-3.5 py-2.5 rounded-2xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
+              />
+              <button
+                onclick="AuthManager.saveNicknameFromModal()"
+                class="px-4 py-2.5 rounded-2xl bg-indigo-600 text-white text-xs font-extrabold tap-scale shrink-0"
+              >
+                更新
+              </button>
             </div>
+          </div>
 
-            <button
-              onclick="AuthManager.signOutToGuest()"
-              class="w-full py-3 rounded-2xl bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-xs font-bold hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-950/40 dark:hover:text-red-400 transition tap-scale"
-            >
-              登出 Google（切換回訪客模式）
-            </button>
-          ` : `
-            <!-- Option 1: Google Sign-In -->
-            <div class="p-4 rounded-2xl bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-200/70 dark:border-indigo-800/50 space-y-3 text-center">
-              <div>
-                <h4 class="text-xs font-black text-slate-900 dark:text-white">🔵 使用 Google 帳號登入</h4>
-                <p class="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
-                  登入後會顯示您的頭像，朋友打卡井蓋時就能直接 <strong>@ 標記您</strong>！
-                </p>
-              </div>
-              <div id="auth-modal-google-btn" class="flex justify-center min-h-[44px]"></div>
-            </div>
-
-            <div class="flex items-center gap-3">
-              <div class="h-px flex-1 bg-slate-200 dark:bg-slate-800"></div>
-              <span class="text-[10px] font-bold text-slate-400">或</span>
-              <div class="h-px flex-1 bg-slate-200 dark:bg-slate-800"></div>
-            </div>
-
-            <!-- Option 2: Guest Mode -->
-            <div class="space-y-2">
-              <label class="block text-xs font-black text-slate-800 dark:text-slate-200">
-                👤 訪客模式（自訂名稱）
-              </label>
-              <div class="flex gap-2">
-                <input
-                  type="text"
-                  id="auth-modal-guest-name"
-                  value="${this.escapeHtml(currentNick)}"
-                  placeholder="輸入訪客暱稱..."
-                  onkeydown="if(event.key==='Enter') AuthManager.saveGuestFromModal()"
-                  class="flex-1 px-3.5 py-2.5 rounded-2xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
-                />
-                <button
-                  onclick="AuthManager.saveGuestFromModal()"
-                  class="px-4 py-2.5 rounded-2xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-xs font-extrabold tap-scale shrink-0"
-                >
-                  以訪客繼續
-                </button>
-              </div>
-              <p class="text-[10px] text-slate-400">訪客模式不需登入即可使用所有功能，但不會出現在可被 @ 的成員名單中。</p>
-            </div>
-          `}
+          <button
+            onclick="AuthManager.signOut()"
+            class="w-full py-3 rounded-2xl bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-xs font-bold hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-950/40 dark:hover:text-red-400 transition tap-scale"
+          >
+            登出 Google 帳號
+          </button>
         </div>
       </div>
     `;
@@ -434,10 +486,6 @@ const AuthManager = {
     };
     document.body.appendChild(modal);
     if (window.lucide) lucide.createIcons();
-
-    if (!isGoogle) {
-      this.mountGoogleButton('auth-modal-google-btn');
-    }
   },
 
   closeAuthModal() {
@@ -454,20 +502,6 @@ const AuthManager = {
     await this.updateNickname(val);
     this.closeAuthModal();
     App.showToast(`✅ 已更新顯示暱稱為「${val}」`, 'success');
-  },
-
-  saveGuestFromModal() {
-    const val = (document.getElementById('auth-modal-guest-name')?.value || '').trim();
-    if (!val) {
-      App.showToast('請輸入訪客名稱', 'error');
-      return;
-    }
-    const settings = StorageManager.get('settings', { theme: 'system', userName: 'default' });
-    settings.userName = val;
-    StorageManager.set('settings', settings);
-    this.closeAuthModal();
-    this.notifyAuthChanged();
-    App.showToast(`👤 已設定訪客名稱：${val}`, 'success');
   }
 };
 
