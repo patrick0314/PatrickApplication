@@ -1,4 +1,4 @@
-const CACHE_NAME = 'my-app-v61';
+const CACHE_NAME = 'my-app-v62';
 const ASSETS_TO_CACHE = [
   './',
   './index.html',
@@ -20,6 +20,7 @@ const ASSETS_TO_CACHE = [
   './icons/icon-192.png',
   './icons/icon-512.png',
   './icons/apple-touch-icon.png',
+  './icons/pikachu_lid.png',
   './icons/roles/card_icon.svg',
   './icons/roles/card_back.svg',
   './icons/roles/werewolf.svg',

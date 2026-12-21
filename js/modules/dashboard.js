@@ -47,23 +47,24 @@ const DashboardModule = {
     {
       id: 'larp',
       name: '劇本殺紀錄',
-      category: '心得評價',
+      category: '生活紀錄',
       emoji: '📜',
       desc: '劇本探案庫 · 評價排雷與好友打卡',
       gradient: 'from-emerald-950 via-slate-900 to-teal-950',
       shadow: 'shadow-teal-950/30',
-      badgeClass: 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 border border-indigo-200/50 dark:border-indigo-900/30',
+      badgeClass: 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 border border-emerald-200/50 dark:border-emerald-900/30',
       action: () => App.switchTab('larp')
     },
     {
       id: 'pokelids',
       name: '寶可夢井蓋',
-      category: '日本尋寶',
+      category: '生活紀錄',
       emoji: '🗺️',
+      image: 'icons/pikachu_lid.png',
       desc: '全日本 496 處地圖探索 · 導航與實拍打卡',
-      gradient: 'from-rose-950 via-red-900 to-slate-900',
-      shadow: 'shadow-rose-950/30',
-      badgeClass: 'bg-rose-50 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400 border border-rose-200/50 dark:border-rose-900/30',
+      gradient: 'from-amber-400 via-yellow-400 to-amber-500',
+      shadow: 'shadow-amber-500/25',
+      badgeClass: 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 border border-emerald-200/50 dark:border-emerald-900/30',
       action: () => App.switchTab('pokelids')
     }
   ],
@@ -209,9 +210,15 @@ const DashboardModule = {
         class="tap-scale group relative flex items-center justify-between p-4.5 rounded-3xl bg-white dark:bg-slate-800/90 border border-slate-100 dark:border-slate-800 shadow-sm hover:shadow-md transition-all cursor-pointer select-none"
       >
         <div class="flex items-center space-x-3.5">
-          <div class="h-12 w-12 rounded-2xl bg-gradient-to-tr ${feat.gradient} text-white flex items-center justify-center text-2xl shadow-md ${feat.shadow}">
-            ${feat.emoji}
-          </div>
+          ${feat.image ? `
+            <div class="h-12 w-12 rounded-2xl bg-slate-100 dark:bg-slate-700/80 p-0.5 flex items-center justify-center shadow-md ${feat.shadow} overflow-hidden shrink-0">
+              <img src="${feat.image}" alt="${feat.name}" class="w-full h-full rounded-full object-cover" />
+            </div>
+          ` : `
+            <div class="h-12 w-12 rounded-2xl bg-gradient-to-tr ${feat.gradient} text-white flex items-center justify-center text-2xl shadow-md ${feat.shadow} shrink-0">
+              ${feat.emoji}
+            </div>
+          `}
           <div>
             <div class="flex items-center space-x-2">
               <h3 class="text-sm font-black text-slate-900 dark:text-white">${feat.name}</h3>
