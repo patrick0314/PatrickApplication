@@ -20,7 +20,8 @@ const CONFIG = {
   LARP_DB_FILE: 'larp_db.json',
   LARP_PHOTO_FOLDER: 'larp_photos',
   POKELIDS_DB_FILE: 'pokelids_db.json',
-  POKELIDS_PHOTO_FOLDER: 'pokelids_photos'
+  POKELIDS_PHOTO_FOLDER: 'pokelids_photos',
+  USERS_DB_FILE: 'users_db.json'
 };
 
 // ============================================================================
@@ -59,6 +60,14 @@ function doGet(e) {
       return jsonResponse({
         ok: true,
         records: db.records || []
+      });
+    }
+
+    if (action === 'users_get_all') {
+      const db = readJsonDb(CONFIG.USERS_DB_FILE, { users: [] });
+      return jsonResponse({
+        ok: true,
+        users: db.users || []
       });
     }
 
@@ -311,6 +320,43 @@ function doPost(e) {
       writeJsonDb(CONFIG.POKELIDS_DB_FILE, db);
 
       return jsonResponse({ ok: true, records: db.records });
+    }
+
+    // ---------------- Users: Upsert Google Signed-in Member ----------------
+    if (action === 'users_upsert') {
+      const rawUser = body.user || {};
+      const gid = String(rawUser.googleId || '').trim();
+      if (!gid) {
+        return jsonResponse({ ok: false, error: 'Missing googleId' });
+      }
+
+      const db = readJsonDb(CONFIG.USERS_DB_FILE, { users: [] });
+      const nowIso = new Date().toISOString();
+      const cleanUser = {
+        googleId: gid,
+        name: String(rawUser.name || rawUser.nickname || '成員').trim(),
+        nickname: String(rawUser.nickname || rawUser.name || '成員').trim(),
+        avatar: String(rawUser.avatar || '').trim(),
+        updatedAt: nowIso
+      };
+
+      let found = false;
+      db.users = (db.users || []).map(function(u) {
+        if (String(u.googleId) === gid) {
+          found = true;
+          return Object.assign({}, u, cleanUser, {
+            nickname: (rawUser.keepExistingNickname && u.nickname) ? u.nickname : cleanUser.nickname
+          });
+        }
+        return u;
+      });
+      if (!found) {
+        db.users.push(cleanUser);
+      }
+
+      writeJsonDb(CONFIG.USERS_DB_FILE, db);
+      const savedUser = db.users.find(function(u) { return String(u.googleId) === gid; }) || cleanUser;
+      return jsonResponse({ ok: true, user: savedUser, users: db.users });
     }
 
     return jsonResponse({ ok: false, error: 'Unknown POST action: ' + action });

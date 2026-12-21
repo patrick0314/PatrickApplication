@@ -10,33 +10,77 @@ const SettingsModule = {
   render() {
     const settings = StorageManager.get('settings', { theme: 'system', userName: 'default' });
     const currentName = settings.userName || 'default';
+    const isGoogle = window.AuthManager && AuthManager.isGoogleLoggedIn();
+    const gUser = isGoogle ? AuthManager.getUser() : null;
+    const members = window.AuthManager ? AuthManager.getMembers() : [];
+
+    // Mount official Google Sign-In button after DOM paints if currently in Guest mode
+    if (!isGoogle && window.AuthManager) {
+      requestAnimationFrame(() => AuthManager.mountGoogleButton('settings-google-signin-btn'));
+    }
 
     return `
       <div class="space-y-5 fade-in pb-20">
         <!-- Header -->
         <div class="pt-2">
           <h1 class="text-2xl font-black tracking-tight text-slate-900 dark:text-white">系統設定</h1>
-          <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">個人偏好設定與手機安裝</p>
+          <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">帳號身分、個人偏好與手機安裝</p>
         </div>
 
-        <!-- Nickname Configuration Card (No Avatar) -->
-        <div class="rounded-3xl bg-white dark:bg-slate-800/90 p-5 border border-slate-100 dark:border-slate-800 shadow-sm space-y-3">
-          <div class="flex items-center space-x-2">
-            <i data-lucide="user" class="w-4 h-4 text-indigo-500"></i>
-            <h2 class="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">自訂應用名稱 / 暱稱</h2>
+        <!-- Account Identity Card: Google Sign-In vs Guest Mode -->
+        <div class="rounded-3xl bg-white dark:bg-slate-800/90 p-5 border border-slate-100 dark:border-slate-800 shadow-sm space-y-4">
+          <div class="flex items-center justify-between">
+            <div class="flex items-center space-x-2">
+              <i data-lucide="user-check" class="w-4 h-4 text-indigo-500"></i>
+              <h2 class="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">登入身分與名稱</h2>
+            </div>
+            <span class="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold ${
+              isGoogle
+                ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400'
+                : 'bg-slate-100 dark:bg-slate-700/80 text-slate-500 dark:text-slate-300'
+            }">
+              ${isGoogle ? '🔵 Google 成員' : '👤 訪客模式'}
+            </span>
           </div>
+
+          ${isGoogle ? `
+            <div class="p-3.5 rounded-2xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200/70 dark:border-emerald-800/50 flex items-center justify-between gap-3">
+              <div class="flex items-center gap-3 min-w-0">
+                ${gUser.avatar
+                  ? `<img src="${AuthManager.escapeHtml(gUser.avatar)}" alt="" referrerpolicy="no-referrer" class="w-11 h-11 rounded-full ring-2 ring-emerald-500/60 shrink-0" />`
+                  : `<div class="w-11 h-11 rounded-full bg-emerald-500 text-white font-black flex items-center justify-center shrink-0">${AuthManager.escapeHtml((gUser.nickname || 'G').slice(0, 1))}</div>`
+                }
+                <div class="min-w-0">
+                  <div class="text-xs font-black text-slate-900 dark:text-white truncate">${AuthManager.escapeHtml(gUser.nickname || gUser.name)}</div>
+                  <div class="text-[10px] text-emerald-700 dark:text-emerald-400 font-semibold mt-0.5">打卡時可被旅伴 @ 標記</div>
+                </div>
+              </div>
+              <button
+                onclick="AuthManager.signOutToGuest()"
+                class="shrink-0 px-3 py-1.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[11px] font-bold text-slate-600 dark:text-slate-300 hover:text-red-500 tap-scale"
+              >
+                登出
+              </button>
+            </div>
+          ` : `
+            <div class="p-3.5 rounded-2xl bg-indigo-50/60 dark:bg-indigo-950/30 border border-indigo-200/60 dark:border-indigo-800/40 space-y-2.5 text-center">
+              <p class="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
+                使用 <strong>Google 帳號登入</strong> 後，您會出現在成員清單中，朋友打卡寶可夢井蓋時即可直接 <strong>@ 標記您</strong>！
+              </p>
+              <div id="settings-google-signin-btn" class="flex justify-center min-h-[42px]"></div>
+            </div>
+          `}
 
           <div>
             <label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-              設定名稱 (預設為 default)
+              ${isGoogle ? '對外顯示與被 @ 的自訂暱稱' : '訪客自訂名稱 (預設為 default)'}
             </label>
             <div class="flex space-x-2">
               <input 
                 type="text" 
                 id="nickname-input" 
-                value="${currentName}" 
+                value="${window.AuthManager ? AuthManager.escapeHtml(currentName) : currentName}" 
                 placeholder="輸入您的自訂名稱..."
-                oninput="SettingsModule.saveUserName(true)"
                 onblur="SettingsModule.saveUserName(true)"
                 onkeydown="if(event.key==='Enter') { SettingsModule.saveUserName(false); this.blur(); }"
                 class="flex-1 px-3.5 py-2.5 rounded-2xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-700 text-xs text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition"
@@ -48,6 +92,36 @@ const SettingsModule = {
                 儲存
               </button>
             </div>
+          </div>
+
+          <!-- Registered Google Members Preview -->
+          <div class="pt-2 border-t border-slate-100 dark:border-slate-700/60 space-y-2">
+            <div class="flex items-center justify-between">
+              <span class="text-[11px] font-bold text-slate-500 dark:text-slate-400">
+                已登入的 Google 成員（可被 @ 標記：${members.length} 人）
+              </span>
+              <button
+                onclick="AuthManager.fetchMembers(true).then(() => App.render())"
+                class="text-[10px] font-bold text-indigo-600 dark:text-indigo-400 tap-scale"
+              >
+                重新整理
+              </button>
+            </div>
+            ${members.length === 0 ? `
+              <p class="text-[10px] text-slate-400">尚未有成員登入 Google，登入後會自動加入此清單。</p>
+            ` : `
+              <div class="flex flex-wrap gap-1.5">
+                ${members.map(m => `
+                  <span class="inline-flex items-center gap-1.5 pl-1 pr-2.5 py-1 rounded-full bg-slate-100 dark:bg-slate-700/80 text-[11px] font-bold text-slate-700 dark:text-slate-200">
+                    ${m.avatar
+                      ? `<img src="${AuthManager.escapeHtml(m.avatar)}" alt="" referrerpolicy="no-referrer" class="w-5 h-5 rounded-full object-cover" />`
+                      : `<span class="w-5 h-5 rounded-full bg-indigo-500 text-white text-[9px] flex items-center justify-center">${AuthManager.escapeHtml((m.nickname || m.name || '?').slice(0, 1))}</span>`
+                    }
+                    <span>@${AuthManager.escapeHtml(m.nickname || m.name)}</span>
+                  </span>
+                `).join('')}
+              </div>
+            `}
           </div>
         </div>
 
@@ -139,7 +213,7 @@ const SettingsModule = {
     `;
   },
 
-  saveUserName(silent = false) {
+  async saveUserName(silent = false) {
     const input = document.getElementById('nickname-input');
     if (!input) return;
     const newName = input.value.trim();
@@ -147,11 +221,15 @@ const SettingsModule = {
       if (!silent) App.showToast('名稱不能為空', 'error');
       return;
     }
-    const settings = StorageManager.get('settings', {});
-    settings.userName = newName;
-    StorageManager.set('settings', settings);
-    App.updateHeader();
-    if (!silent) App.showToast('名稱已更新！', 'success');
+    if (window.AuthManager) {
+      await AuthManager.updateNickname(newName);
+    } else {
+      const settings = StorageManager.get('settings', {});
+      settings.userName = newName;
+      StorageManager.set('settings', settings);
+      App.updateHeader();
+    }
+    if (!silent) App.showToast('名稱已更新並同步！', 'success');
   },
 
   setTheme(theme) {

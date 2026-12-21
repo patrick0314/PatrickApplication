@@ -61,6 +61,7 @@ const App = {
 
   init() {
     StorageManager.init();
+    if (window.AuthManager) AuthManager.init();
     this.applyTheme();
     this.updateHeader();
     this.registerServiceWorker();
@@ -200,12 +201,26 @@ const App = {
     const dateEl = document.getElementById('app-header-date');
     if (dateEl) {
       const now = new Date();
-      const year = now.getFullYear();
       const month = now.getMonth() + 1;
       const day = now.getDate();
       const hours = String(now.getHours()).padStart(2, '0');
       const minutes = String(now.getMinutes()).padStart(2, '0');
-      dateEl.textContent = `${year}年${month}月${day}日 ${hours}:${minutes}`;
+      dateEl.textContent = `${month}/${day} ${hours}:${minutes}`;
+    }
+
+    const authBtn = document.getElementById('app-header-auth-btn');
+    if (authBtn && window.AuthManager) {
+      if (AuthManager.isGoogleLoggedIn()) {
+        const u = AuthManager.getUser();
+        const initial = AuthManager.escapeHtml((u.nickname || u.name || 'G').slice(0, 1));
+        authBtn.className = 'tap-scale relative flex items-center justify-center w-8 h-8 rounded-full ring-2 ring-emerald-500/70 bg-emerald-500/15 overflow-visible shrink-0';
+        authBtn.innerHTML = u.avatar
+          ? `<img src="${AuthManager.escapeHtml(u.avatar)}" alt="" referrerpolicy="no-referrer" class="w-full h-full rounded-full object-cover" /><span class="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-500 border-2 border-white dark:border-slate-900"></span>`
+          : `<span class="text-xs font-black text-emerald-600 dark:text-emerald-400">${initial}</span><span class="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-500 border-2 border-white dark:border-slate-900"></span>`;
+      } else {
+        authBtn.className = 'tap-scale flex items-center space-x-1 px-2.5 py-1 rounded-full bg-slate-100 dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700/80 text-[11px] font-bold text-slate-700 dark:text-slate-200 shrink-0';
+        authBtn.innerHTML = `<i data-lucide="user-circle-2" class="w-3.5 h-3.5 text-indigo-500"></i><span>登入</span>`;
+      }
     }
   },
 

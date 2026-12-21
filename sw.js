@@ -1,4 +1,4 @@
-const CACHE_NAME = 'my-app-v58';
+const CACHE_NAME = 'my-app-v59';
 const ASSETS_TO_CACHE = [
   './',
   './index.html',
@@ -7,6 +7,7 @@ const ASSETS_TO_CACHE = [
   './js/vendor/mqtt.min.js',
   './js/storage.js',
   './js/cloud.js',
+  './js/auth.js',
   './js/app.js',
   './js/modules/dashboard.js',
   './js/modules/werewolf.js',
@@ -60,8 +61,9 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
 
-  // Do not intercept or cache cloud API requests or live map tiles
+  // Do not intercept or cache cloud API requests, Google Auth, or live map tiles
   if (
+    event.request.url.includes('accounts.google.com') ||
     event.request.url.includes('script.google.com') ||
     event.request.url.includes('script.googleusercontent.com') ||
     event.request.url.includes('tile.openstreetmap.org') ||

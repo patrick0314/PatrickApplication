@@ -43,6 +43,9 @@
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
   <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css" crossorigin="">
 
+  <!-- Google Identity Services (Google Sign-In) -->
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
+
   <!-- Custom Mobile Stylesheet -->
   <link rel="stylesheet" href="css/styles.css">
 </head>
@@ -69,9 +72,18 @@
         <span id="app-header-title" class="font-black text-base tracking-tight text-slate-800 dark:text-slate-100 truncate">default's App</span>
       </div>
 
-      <!-- Live Date & Time with Hour & Minute -->
-      <div>
-        <span id="app-header-date" class="text-xs text-slate-500 dark:text-slate-400 font-medium whitespace-nowrap"></span>
+      <!-- Live Date & Time + Compact Account/Login Button -->
+      <div class="flex items-center space-x-2 shrink-0">
+        <span id="app-header-date" class="text-[11px] text-slate-500 dark:text-slate-400 font-medium whitespace-nowrap"></span>
+        <button
+          id="app-header-auth-btn"
+          onclick="AuthManager.openAuthModal()"
+          class="tap-scale flex items-center space-x-1 px-2.5 py-1 rounded-full bg-slate-100 dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700/80 text-[11px] font-bold text-slate-700 dark:text-slate-200"
+          title="帳號與登入設定"
+        >
+          <i data-lucide="user-circle-2" class="w-3.5 h-3.5 text-indigo-500"></i>
+          <span>登入</span>
+        </button>
       </div>
     </header>
 
@@ -94,15 +106,16 @@
   <script src="https://unpkg.com/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js" crossorigin=""></script>
 
   <!-- Core Scripts & Modules -->
-  <script src="js/storage.js?v=58"></script>
-  <script src="js/cloud.js?v=58"></script>
-  <script src="js/modules/dashboard.js?v=58"></script>
-  <script src="js/modules/werewolf.js?v=58"></script>
-  <script src="js/modules/codenames.js?v=58"></script>
-  <script src="js/modules/arthur.js?v=58"></script>
-  <script src="js/modules/larp.js?v=58"></script>
-  <script src="js/modules/pokelids.js?v=58"></script>
-  <script src="js/modules/settings.js?v=58"></script>
-  <script src="js/app.js?v=58"></script>
+  <script src="js/storage.js?v=59"></script>
+  <script src="js/cloud.js?v=59"></script>
+  <script src="js/auth.js?v=59"></script>
+  <script src="js/modules/dashboard.js?v=59"></script>
+  <script src="js/modules/werewolf.js?v=59"></script>
+  <script src="js/modules/codenames.js?v=59"></script>
+  <script src="js/modules/arthur.js?v=59"></script>
+  <script src="js/modules/larp.js?v=59"></script>
+  <script src="js/modules/pokelids.js?v=59"></script>
+  <script src="js/modules/settings.js?v=59"></script>
+  <script src="js/app.js?v=59"></script>
 </body>
 </html>
