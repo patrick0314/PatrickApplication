@@ -140,10 +140,10 @@ function doPost(e) {
       db.reviews = (db.reviews || []).filter(function(r) { return String(r.script_id) !== targetId; });
       writeJsonDb(CONFIG.LARP_DB_FILE, db);
 
-      // Safely move related Drive photo files to Trash
-      if (removedScript && removedScript.cover) trashDriveUrlIfOwned(removedScript.cover);
+      // Safely move ONLY Drive photo files strictly inside larp_photos/ to Trash
+      if (removedScript && removedScript.cover) trashDriveUrlIfOwned(removedScript.cover, dirs.larpPhotos);
       removedReviews.forEach(function(r) {
-        (r.photos || []).forEach(trashDriveUrlIfOwned);
+        (r.photos || []).forEach(function(p) { trashDriveUrlIfOwned(p, dirs.larpPhotos); });
       });
 
       return jsonResponse({ ok: true });
@@ -181,7 +181,7 @@ function doPost(e) {
       writeJsonDb(CONFIG.LARP_DB_FILE, db);
 
       if (removed && Array.isArray(removed.photos)) {
-        removed.photos.forEach(trashDriveUrlIfOwned);
+        removed.photos.forEach(function(p) { trashDriveUrlIfOwned(p, dirs.larpPhotos); });
       }
 
       return jsonResponse({ ok: true });
@@ -277,7 +277,7 @@ function doPost(e) {
       writeJsonDb(CONFIG.POKELIDS_DB_FILE, db);
 
       if (removed && Array.isArray(removed.photos)) {
-        removed.photos.forEach(trashDriveUrlIfOwned);
+        removed.photos.forEach(function(p) { trashDriveUrlIfOwned(p, dirs.pokelidsPhotos); });
       }
 
       return jsonResponse({ ok: true });
@@ -338,8 +338,10 @@ function getOrCreateFolder(parent, name) {
 }
 
 function ensureDriveStructure() {
-  const rootIter = DriveApp.getFoldersByName(CONFIG.ROOT_FOLDER_NAME);
-  const root = rootIter.hasNext() ? rootIter.next() : DriveApp.createFolder(CONFIG.ROOT_FOLDER_NAME);
+  // Strictly scope ONLY to MyApp_Cloud_Data directly under Google Drive root folder
+  const driveRoot = DriveApp.getRootFolder();
+  const rootIter = driveRoot.getFoldersByName(CONFIG.ROOT_FOLDER_NAME);
+  const root = rootIter.hasNext() ? rootIter.next() : driveRoot.createFolder(CONFIG.ROOT_FOLDER_NAME);
   const larpPhotos = getOrCreateFolder(root, CONFIG.LARP_PHOTO_FOLDER);
   const pokelidsPhotos = getOrCreateFolder(root, CONFIG.POKELIDS_PHOTO_FOLDER);
   return { root: root, larpPhotos: larpPhotos, pokelidsPhotos: pokelidsPhotos };
@@ -401,65 +403,26 @@ function saveDataUrlToDriveIfNeeded(imgStr, folder, filenamePrefix) {
   return 'https://lh3.googleusercontent.com/d/' + file.getId() + '=w1200';
 }
 
-function trashDriveUrlIfOwned(url) {
-  if (!url || typeof url !== 'string') return;
+function trashDriveUrlIfOwned(url, allowedFolder) {
+  if (!url || typeof url !== 'string' || !allowedFolder) return;
   const match = url.match(/lh3\.googleusercontent\.com\/d\/([a-zA-Z0-9_-]+)/);
   if (!match) return;
   try {
-    DriveApp.getFileById(match[1]).setTrashed(true);
+    const file = DriveApp.getFileById(match[1]);
+    const allowedId = allowedFolder.getId();
+    // STRICT ISOLATION GUARD: Only allow trashing if this file lives DIRECTLY inside allowedFolder
+    const parents = file.getParents();
+    let isOwnedByAppFolder = false;
+    while (parents.hasNext()) {
+      if (parents.next().getId() === allowedId) {
+        isOwnedByAppFolder = true;
+        break;
+      }
+    }
+    if (isOwnedByAppFolder) {
+      file.setTrashed(true);
+    }
   } catch (e) {
     // Ignore if already deleted or no permission
   }
-}
-
-/**
- * ============================================================================
- * 【選用】一次性工具：若您未來在 Supabase 恢復了舊專案，可在 GAS 編輯器上方
- * 直接選取此函式並按「執行」，把 Supabase 裡的所有劇本與心得直接搬進 Google Drive！
- * （已存在的劇本/心得 ID 不會重複覆蓋）
- * ============================================================================
- */
-function migrateLarpFromSupabaseOnce() {
-  const SUPABASE_URL = 'https://ywzjqvgrxdmguasoxwud.supabase.co';
-  const SUPABASE_KEY = 'sb_publishable_NROjEKjPXTWEJlTdhS82uA_yBYaIQeg';
-  const headers = {
-    apikey: SUPABASE_KEY,
-    Authorization: 'Bearer ' + SUPABASE_KEY
-  };
-
-  const sResp = UrlFetchApp.fetch(SUPABASE_URL + '/rest/v1/scripts?select=*&order=created_at.desc', { headers: headers });
-  const rResp = UrlFetchApp.fetch(SUPABASE_URL + '/rest/v1/reviews?select=*&order=created_at.desc', { headers: headers });
-  const scripts = JSON.parse(sResp.getContentText());
-  const reviews = JSON.parse(rResp.getContentText());
-
-  const dirs = ensureDriveStructure();
-  const db = readJsonDb(CONFIG.LARP_DB_FILE, { scripts: [], reviews: [] });
-  const existingS = {};
-  (db.scripts || []).forEach(function(s) { existingS[String(s.id)] = true; });
-  const existingR = {};
-  (db.reviews || []).forEach(function(r) { existingR[String(r.id)] = true; });
-
-  let addedS = 0;
-  let addedR = 0;
-
-  scripts.forEach(function(s) {
-    if (!s || !s.id || existingS[String(s.id)]) return;
-    if (s.cover) s.cover = saveDataUrlToDriveIfNeeded(s.cover, dirs.larpPhotos, 'cover_' + s.id);
-    db.scripts.push(s);
-    addedS++;
-  });
-
-  reviews.forEach(function(r) {
-    if (!r || !r.id || existingR[String(r.id)]) return;
-    if (Array.isArray(r.photos)) {
-      r.photos = r.photos.map(function(p, idx) {
-        return saveDataUrlToDriveIfNeeded(p, dirs.larpPhotos, 'rev_' + r.id + '_' + idx);
-      });
-    }
-    db.reviews.push(r);
-    addedR++;
-  });
-
-  writeJsonDb(CONFIG.LARP_DB_FILE, db);
-  Logger.log('Migration complete! Added scripts: ' + addedS + ', reviews: ' + addedR);
 }

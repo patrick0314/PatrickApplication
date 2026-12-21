@@ -1,6 +1,6 @@
 /**
  * My App - Unified Cloud Storage Client (Google Apps Script + Google Drive)
- * Replaces Supabase across all modules (LARP & Poké Lids).
+ * Shared cloud backend across all modules (LARP & Poké Lids).
  * Uses CORS-safelisted GET and text/plain POST to communicate smoothly with GAS Web Apps.
  */
 const CloudStorage = {

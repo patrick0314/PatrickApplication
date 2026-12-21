@@ -139,7 +139,7 @@ const LarpModule = {
     this._initialized = true;
     this.loadScripts();
     this.checkUrlRoute();
-    this.syncWithSupabase();
+    this.syncWithCloud();
   },
 
   checkUrlRoute() {
@@ -406,7 +406,7 @@ const LarpModule = {
     };
   },
 
-  async syncWithSupabase(isManual = false) {
+  async syncWithCloud(isManual = false) {
     if (this.state.syncStatus === 'syncing') return;
     this.state.syncStatus = 'syncing';
     this.renderView();
@@ -483,10 +483,6 @@ const LarpModule = {
 
     this.state.scripts = assembledScripts;
     this.saveScripts();
-  },
-
-  async seedSupabaseDefaults() {
-    return;
   },
 
   // Client-side image compression using HTML5 Canvas (Crucial for mobile and storage!)
@@ -633,7 +629,7 @@ const LarpModule = {
           <div class="flex items-center space-x-1.5">
             <!-- Cloud Sync Status Button -->
             <button 
-              onclick="LarpModule.syncWithSupabase(true)" 
+              onclick="LarpModule.syncWithCloud(true)" 
               class="tap-scale px-2 py-1 rounded-xl text-[10px] font-bold flex items-center space-x-1 transition ${
                 this.state.syncStatus === 'syncing' 
                   ? 'bg-blue-100 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300' 
@@ -1007,7 +1003,7 @@ const LarpModule = {
 
           <div class="flex items-center space-x-1.5">
             <button 
-              onclick="LarpModule.syncWithSupabase(true)" 
+              onclick="LarpModule.syncWithCloud(true)" 
               class="tap-scale p-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300" 
               title="重新整理雲端資料"
             >
@@ -2893,7 +2889,7 @@ const LarpModule = {
       cancelText: '取消',
       onConfirm: async () => {
         try {
-          await this.syncWithSupabase(true);
+          await this.syncWithCloud(true);
         } catch (e) {
           App.showToast('整理失敗：' + (e.message || '雲端連線異常'), 'error');
         }

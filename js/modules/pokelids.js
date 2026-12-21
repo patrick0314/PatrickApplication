@@ -78,7 +78,7 @@ const PokelidsModule = {
     this.loadLocalRecords();
     this.checkUrlRoute();
     this.loadDataset();
-    this.syncWithSupabase(false);
+    this.syncWithCloud(false);
   },
 
   checkUrlRoute() {
@@ -192,7 +192,7 @@ const PokelidsModule = {
     };
   },
 
-  async syncWithSupabase(isManual = false) {
+  async syncWithCloud(isManual = false) {
     if (this.state.syncStatus === 'syncing') return;
     this.state.syncStatus = 'syncing';
     this.updateSyncBadgeDOM();
@@ -1501,7 +1501,7 @@ const PokelidsModule = {
 
         <button
           id="pokelids-sync-btn"
-          onclick="PokelidsModule.syncWithSupabase(true)"
+          onclick="PokelidsModule.syncWithCloud(true)"
           class="w-9 h-9 rounded-2xl bg-white dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700/80 flex items-center justify-center shadow-sm tap-scale shrink-0"
           title="同步雲端打卡紀錄"
         >
