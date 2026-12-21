@@ -1,4 +1,4 @@
-const CACHE_NAME = 'my-app-v55';
+const CACHE_NAME = 'my-app-v56';
 const ASSETS_TO_CACHE = [
   './',
   './index.html',
@@ -65,7 +65,7 @@ self.addEventListener('fetch', (event) => {
     event.request.url.includes('script.google.com') ||
     event.request.url.includes('script.googleusercontent.com') ||
     event.request.url.includes('tile.openstreetmap.org') ||
-    event.request.url.includes('basemaps.cartocdn.com')
+    event.request.url.includes('cyberjapandata.gsi.go.jp')
   ) return;
 
   event.respondWith(

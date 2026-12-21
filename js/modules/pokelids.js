@@ -63,6 +63,8 @@ const PokelidsModule = {
 
   // Leaflet runtime instances (not persisted)
   _map: null,
+  _tileLayer: null,
+  _mapStyle: 'osm', // 'osm' | 'gsi'
   _clusterGroup: null,
   _markersById: {},
   _userMarker: null,
@@ -730,6 +732,7 @@ const PokelidsModule = {
         this._map.remove();
       } catch (e) {}
       this._map = null;
+      this._tileLayer = null;
       this._clusterGroup = null;
       this._markersById = {};
       this._userMarker = null;
@@ -759,12 +762,9 @@ const PokelidsModule = {
       tap: true
     });
 
-    // Crisp CartoDB Voyager tiles (clean labels, fast loading, mobile friendly)
-    L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
-      attribution: '&copy; OpenStreetMap &copy; CARTO',
-      subdomains: 'abcd',
-      maxZoom: 19
-    }).addTo(map);
+    // Free, zero-API-key map tiles (OpenStreetMap default, toggleable to Japan GSI Pale map)
+    this._map = map;
+    this.applyMapTileLayer(this._mapStyle || 'osm');
 
     // Subtle zoom control on top-right
     L.control.zoom({ position: 'topright' }).addTo(map);
@@ -804,6 +804,35 @@ const PokelidsModule = {
     setTimeout(() => {
       if (this._map) this._map.invalidateSize();
     }, 150);
+  },
+
+  applyMapTileLayer(style = 'osm') {
+    if (!this._map || typeof L === 'undefined') return;
+    if (this._tileLayer) {
+      this._map.removeLayer(this._tileLayer);
+    }
+    this._mapStyle = style;
+
+    if (style === 'gsi') {
+      // Official Geospatial Information Authority of Japan (國土地理院淡色地圖 - 免金鑰、日本街道極清晰)
+      this._tileLayer = L.tileLayer('https://cyberjapandata.gsi.go.jp/xyz/pale/{z}/{x}/{y}.png', {
+        attribution: '&copy; <a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank">地理院タイル</a>',
+        minZoom: 5,
+        maxZoom: 18
+      }).addTo(this._map);
+    } else {
+      // Standard OpenStreetMap (全球覆蓋、免 API Key)
+      this._tileLayer = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank">OpenStreetMap</a>',
+        maxZoom: 19
+      }).addTo(this._map);
+    }
+  },
+
+  toggleMapStyle() {
+    const next = this._mapStyle === 'osm' ? 'gsi' : 'osm';
+    this.applyMapTileLayer(next);
+    App.showToast(next === 'gsi' ? '🗺️ 已切換為日本國土地理院淡色地圖' : '🗺️ 已切換為 OpenStreetMap 標準地圖', 'info');
   },
 
   buildMarkerIcon(lid) {
@@ -1683,6 +1712,13 @@ const PokelidsModule = {
 
           <!-- Bottom-Right Floating Map Controls -->
           <div class="absolute bottom-3 right-3 z-[20] flex flex-col gap-2">
+            <button
+              onclick="PokelidsModule.toggleMapStyle()"
+              class="w-10 h-10 rounded-2xl bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border border-slate-200/80 dark:border-slate-700/80 shadow-lg flex items-center justify-center text-slate-700 dark:text-slate-200 tap-scale"
+              title="切換地圖圖層（OSM / 日本地理院）"
+            >
+              <i data-lucide="layers" class="w-4 h-4"></i>
+            </button>
             <button
               onclick="PokelidsModule.locateUser(true)"
               class="w-10 h-10 rounded-2xl bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border border-slate-200/80 dark:border-slate-700/80 shadow-lg flex items-center justify-center text-blue-600 dark:text-blue-400 tap-scale"
