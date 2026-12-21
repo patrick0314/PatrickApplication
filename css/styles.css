@@ -237,6 +237,10 @@ input, textarea {
   border-color: #10b981;
   box-shadow: 0 0 0 2px rgba(16, 185, 129, 0.35), 0 4px 12px rgba(16, 185, 129, 0.4);
 }
+.pokelid-pin.is-others-collected {
+  border-color: #f59e0b;
+  box-shadow: 0 0 0 2px rgba(245, 158, 11, 0.35), 0 4px 12px rgba(245, 158, 11, 0.35);
+}
 .pokelid-pin.is-selected {
   transform: scale(1.22);
   border-color: #ef4444;

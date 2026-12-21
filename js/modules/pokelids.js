@@ -85,6 +85,16 @@ const PokelidsModule = {
     this.checkUrlRoute();
     this.loadDataset();
     this.syncWithCloud(false);
+    window.addEventListener('myapp:auth-updated', () => {
+      if (window.App && App.activeTab === 'pokelids') {
+        if (this.state.currentView === 'map') {
+          this.refreshMapMarkers(false);
+          this.renderMapPreviewDOM();
+        } else {
+          this.renderView();
+        }
+      }
+    });
   },
 
   checkUrlRoute() {
@@ -296,7 +306,7 @@ const PokelidsModule = {
   },
 
   // =========================================================================
-  // Record Query Helpers
+  // Record Query Helpers (Distinguishes "我已打卡" vs "有人打卡")
   // =========================================================================
   getCheckinsForLid(lidId) {
     return this.state.records
@@ -304,12 +314,40 @@ const PokelidsModule = {
       .sort((a, b) => (b.visitedDate || b.createdAt || '').localeCompare(a.visitedDate || a.createdAt || ''));
   },
 
-  isLidCollected(lidId) {
+  getMyGoogleId() {
+    if (window.AuthManager && AuthManager.isGoogleLoggedIn()) {
+      return String(AuthManager.getUser().googleId || '');
+    }
+    return '';
+  },
+
+  // A check-in counts as "mine" if I am the author OR I am @ tagged in taggedUsers
+  isMyCheckinRecord(rec) {
+    if (!rec || rec.status !== 'collected') return false;
+    const myGid = this.getMyGoogleId();
+    if (!myGid) return false;
+    if (String(rec.userGoogleId || '') === myGid) return true;
+    if (Array.isArray(rec.taggedUsers) && rec.taggedUsers.some(u => String(u.googleId || '') === myGid)) {
+      return true;
+    }
+    return false;
+  },
+
+  isLidCollectedByMe(lidId) {
+    return this.state.records.some(r => r.lidId === String(lidId) && this.isMyCheckinRecord(r));
+  },
+
+  isLidCollectedByAny(lidId) {
     return this.state.records.some(r => r.lidId === String(lidId) && r.status === 'collected');
   },
 
-  getLidPhotos(lidId) {
-    const checkins = this.getCheckinsForLid(lidId);
+  // Backwards-compatible alias used in cluster/card checks (represents personal status)
+  isLidCollected(lidId) {
+    return this.isLidCollectedByMe(lidId);
+  },
+
+  getLidPhotos(lidId, onlyMine = false) {
+    const checkins = this.getCheckinsForLid(lidId).filter(c => !onlyMine || this.isMyCheckinRecord(c));
     const out = [];
     checkins.forEach(c => {
       (c.photos || []).forEach(src => out.push({ src, userName: c.userName, visitedDate: c.visitedDate, recordId: c.id }));
@@ -317,24 +355,29 @@ const PokelidsModule = {
     return out;
   },
 
+  // Stats for Collection Album: strictly counts ONLY "我已打卡" (authored or @ tagged)
   getStats() {
     const collectedIds = new Set();
+    const anyCollectedIds = new Set();
     let totalPhotos = 0;
     const allPhotos = [];
 
     this.state.records.forEach(r => {
       if (r.status === 'collected') {
-        collectedIds.add(r.lidId);
-        (r.photos || []).forEach(src => {
-          totalPhotos++;
-          allPhotos.push({
-            src,
-            lidId: r.lidId,
-            userName: r.userName,
-            visitedDate: r.visitedDate,
-            recordId: r.id
+        anyCollectedIds.add(r.lidId);
+        if (this.isMyCheckinRecord(r)) {
+          collectedIds.add(r.lidId);
+          (r.photos || []).forEach(src => {
+            totalPhotos++;
+            allPhotos.push({
+              src,
+              lidId: r.lidId,
+              userName: r.userName,
+              visitedDate: r.visitedDate,
+              recordId: r.id
+            });
           });
-        });
+        }
       }
     });
 
@@ -368,7 +411,9 @@ const PokelidsModule = {
     return {
       totalLids: this.state.lids.length,
       collectedCount: collectedIds.size,
+      anyCollectedCount: anyCollectedIds.size,
       collectedIds,
+      anyCollectedIds,
       totalPhotos,
       allPhotos,
       visitedPrefsCount,
@@ -457,8 +502,9 @@ const PokelidsModule = {
       if (area !== 'all' && lid.area !== area) return false;
       if (pref !== 'all' && lid.prefSlug !== pref) return false;
 
-      if (status === 'collected' && !this.isLidCollected(lid.id)) return false;
-      if (status === 'uncollected' && this.isLidCollected(lid.id)) return false;
+      if (status === 'my_collected' && !this.isLidCollectedByMe(lid.id)) return false;
+      if (status === 'any_collected' && !this.isLidCollectedByAny(lid.id)) return false;
+      if (status === 'my_uncollected' && this.isLidCollectedByMe(lid.id)) return false;
 
       if (q) {
         const terms = q.split(/\s+/).filter(Boolean);
@@ -841,16 +887,21 @@ const PokelidsModule = {
   },
 
   buildMarkerIcon(lid) {
-    const collected = this.isLidCollected(lid.id);
+    const myCollected = this.isLidCollectedByMe(lid.id);
+    const anyCollected = this.isLidCollectedByAny(lid.id);
     const selected = this.state.mapSelectedLidId === lid.id;
 
     let cls = 'pokelid-pin';
-    if (collected) cls += ' is-collected';
+    if (myCollected) cls += ' is-collected';
+    else if (anyCollected) cls += ' is-others-collected';
     if (selected) cls += ' is-selected';
 
-    const badge = collected
-      ? `<span class="pokelid-pin-badge" style="background:#10b981;">✓</span>`
-      : '';
+    let badge = '';
+    if (myCollected) {
+      badge = `<span class="pokelid-pin-badge" style="background:#10b981;">✓</span>`;
+    } else if (anyCollected) {
+      badge = `<span class="pokelid-pin-badge" style="background:#f59e0b;">●</span>`;
+    }
 
     return L.divIcon({
       html: `<div class="${cls}"><img src="${this.getThumbUrl(lid)}" alt="" loading="lazy" />${badge}</div>`,
@@ -1053,18 +1104,14 @@ const PokelidsModule = {
         <div class="p-5 space-y-4 overflow-y-auto">
           <div class="grid grid-cols-2 gap-3">
             <div>
-              <div class="flex items-center justify-between mb-1.5">
-                <label class="text-[11px] font-bold text-slate-500 dark:text-slate-400">
-                  打卡人 ${isGoogle && !existing ? '<span class="text-emerald-500">· Google</span>' : ''}
-                </label>
+              <label class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1.5">打卡帳號</label>
+              <div class="w-full px-3 py-2 rounded-2xl bg-slate-100/80 dark:bg-slate-800/90 border border-slate-200/80 dark:border-slate-700/80 flex items-center gap-2 min-h-[38px]">
+                ${(existing ? existing.userAvatar : (gUser && gUser.avatar))
+                  ? `<img src="${this.escapeHtml(existing ? existing.userAvatar : gUser.avatar)}" alt="" referrerpolicy="no-referrer" class="w-5 h-5 rounded-full object-cover shrink-0" />`
+                  : `<span class="w-5 h-5 rounded-full bg-emerald-500 text-white text-[10px] font-black flex items-center justify-center shrink-0">${this.escapeHtml(defaultName.slice(0, 1))}</span>`
+                }
+                <span class="text-xs font-extrabold text-slate-800 dark:text-white truncate">${this.escapeHtml(defaultName)}</span>
               </div>
-              <input
-                type="text"
-                id="pokelid-checkin-name"
-                value="${this.escapeHtml(defaultName)}"
-                placeholder="輸入暱稱"
-                class="w-full px-3 py-2.5 rounded-2xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-500"
-              />
             </div>
             <div>
               <label class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1.5">踩點日期</label>
@@ -1072,7 +1119,7 @@ const PokelidsModule = {
                 type="date"
                 id="pokelid-checkin-date"
                 value="${this.escapeHtml(defaultDate)}"
-                class="w-full px-3 py-2.5 rounded-2xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-500"
+                class="w-full px-3 py-2 rounded-2xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-500 min-h-[38px]"
               />
             </div>
           </div>
@@ -1344,14 +1391,15 @@ const PokelidsModule = {
     const lidId = this.state.checkinTargetLidId;
     if (!lidId) return;
 
-    const name = (document.getElementById('pokelid-checkin-name')?.value || '').trim() || this.getCurrentUserName();
-    const visitedDate = document.getElementById('pokelid-checkin-date')?.value || new Date().toISOString().split('T')[0];
-    const photos = [...this.state.tempPhotos];
-    const taggedUsers = [...(this.state.tempTaggedUsers || [])];
     const editId = this.state.checkinEditRecordId;
     const existing = editId ? this.state.records.find(r => r.id === editId) : null;
 
     const gUser = (window.AuthManager && AuthManager.isGoogleLoggedIn()) ? AuthManager.getUser() : null;
+    const name = existing ? existing.userName : this.getCurrentUserName();
+    const visitedDate = document.getElementById('pokelid-checkin-date')?.value || new Date().toISOString().split('T')[0];
+    const photos = [...this.state.tempPhotos];
+    const taggedUsers = [...(this.state.tempTaggedUsers || [])];
+
     const userGoogleId = existing ? (existing.userGoogleId || '') : (gUser ? gUser.googleId : '');
     const userAvatar = existing ? (existing.userAvatar || '') : (gUser ? (gUser.avatar || '') : '');
 
@@ -1584,7 +1632,7 @@ const PokelidsModule = {
               <span>寶可夢井蓋圖鑑</span>
             </h1>
             <p class="text-[10px] font-semibold text-slate-400 truncate">
-              全日本 ${stats.totalLids || 496} 處 · 已收集 ${stats.collectedCount} 處
+              全日本 ${stats.totalLids || 496} 處 · 我已打卡 ${stats.collectedCount} 處
             </p>
           </div>
         </div>
@@ -1718,8 +1766,9 @@ const PokelidsModule = {
 
     const statuses = [
       { id: 'all', label: '全部狀態' },
-      { id: 'collected', label: '✅ 已收集' },
-      { id: 'uncollected', label: '⭕ 未收集' }
+      { id: 'my_collected', label: '✅ 我已打卡' },
+      { id: 'any_collected', label: '👥 有人打卡' },
+      { id: 'my_uncollected', label: '⭕ 我未打卡' }
     ];
 
     const statusHtml = statuses.map(s => {
@@ -1831,7 +1880,8 @@ const PokelidsModule = {
       `;
     }
 
-    const collected = this.isLidCollected(lid.id);
+    const myCollected = this.isLidCollectedByMe(lid.id);
+    const anyCollected = this.isLidCollectedByAny(lid.id);
     const photosCount = this.getLidPhotos(lid.id).length;
     const dist = this.getDistanceFromUser(lid);
     const pokemonText = lid.pokemon.map(p => p.zh).join(' · ');
@@ -1843,9 +1893,14 @@ const PokelidsModule = {
             <img
               src="${this.getThumbUrl(lid)}"
               alt="${this.escapeHtml(lid.city)}"
-              class="w-16 h-16 rounded-full object-cover ring-4 ${collected ? 'ring-emerald-400/60' : 'ring-slate-100 dark:ring-slate-700'} shadow-md"
+              class="w-16 h-16 rounded-full object-cover ring-4 ${myCollected ? 'ring-emerald-400/60' : anyCollected ? 'ring-amber-400/60' : 'ring-slate-100 dark:ring-slate-700'} shadow-md"
             />
-            ${collected ? `<span class="absolute -top-1 -right-1 w-5 h-5 rounded-full bg-emerald-500 text-white text-[10px] font-black flex items-center justify-center border-2 border-white dark:border-slate-800">✓</span>` : ''}
+            ${myCollected
+              ? `<span class="absolute -top-1 -right-1 w-5 h-5 rounded-full bg-emerald-500 text-white text-[10px] font-black flex items-center justify-center border-2 border-white dark:border-slate-800" title="我已打卡">✓</span>`
+              : anyCollected
+                ? `<span class="absolute -top-1 -right-1 w-5 h-5 rounded-full bg-amber-500 text-white text-[9px] font-black flex items-center justify-center border-2 border-white dark:border-slate-800" title="有人打卡">●</span>`
+                : ''
+            }
           </div>
 
           <div class="flex-1 min-w-0 cursor-pointer" onclick="PokelidsModule.openDetail('${lid.id}')">
@@ -1856,6 +1911,12 @@ const PokelidsModule = {
               <span class="text-xs font-black text-slate-900 dark:text-white truncate">
                 ${this.escapeHtml(lid.city)}
               </span>
+              ${myCollected
+                ? `<span class="px-1.5 py-0.5 rounded-md bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 text-[9px] font-extrabold">我已打卡</span>`
+                : anyCollected
+                  ? `<span class="px-1.5 py-0.5 rounded-md bg-amber-50 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400 text-[9px] font-extrabold">有人打卡</span>`
+                  : ''
+              }
               ${dist != null ? `<span class="text-[10px] font-bold text-blue-600 dark:text-blue-400">📍 ${this.formatDistance(dist)}</span>` : ''}
             </div>
             <p class="text-xs font-bold text-slate-700 dark:text-slate-200 mt-1 truncate">
@@ -1883,8 +1944,8 @@ const PokelidsModule = {
             onclick="PokelidsModule.openDetail('${lid.id}')"
             class="py-2.5 px-3 rounded-2xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-xs font-extrabold flex items-center justify-center space-x-1.5 shadow-sm tap-scale"
           >
-            <i data-lucide="${collected ? 'camera' : 'eye'}" class="w-3.5 h-3.5"></i>
-            <span>${collected ? '看實拍 / 詳情' : '查看詳情 / 打卡'}</span>
+            <i data-lucide="${anyCollected ? 'camera' : 'eye'}" class="w-3.5 h-3.5"></i>
+            <span>${myCollected ? '看實拍 / 詳情' : '查看詳情 / 打卡'}</span>
           </button>
         </div>
       </div>
@@ -1958,7 +2019,8 @@ const PokelidsModule = {
     }
 
     const cardsHtml = visible.map(lid => {
-      const collected = this.isLidCollected(lid.id);
+      const myCollected = this.isLidCollectedByMe(lid.id);
+      const anyCollected = this.isLidCollectedByAny(lid.id);
       const photosCount = this.getLidPhotos(lid.id).length;
       const dist = this.getDistanceFromUser(lid);
       const mainPokemon = lid.pokemon.slice(0, 3).map(p => p.zh).join('、') + (lid.pokemon.length > 3 ? ` 等${lid.pokemon.length}隻` : '');
@@ -1967,19 +2029,25 @@ const PokelidsModule = {
         <div
           onclick="PokelidsModule.openDetail('${lid.id}')"
           class="relative rounded-3xl bg-white dark:bg-slate-800/90 border ${
-            collected
+            myCollected
               ? 'border-emerald-300/80 dark:border-emerald-700/70'
-              : 'border-slate-200/80 dark:border-slate-700/70'
+              : anyCollected
+                ? 'border-amber-300/80 dark:border-amber-700/60'
+                : 'border-slate-200/80 dark:border-slate-700/70'
           } p-3 shadow-sm hover:shadow-md transition cursor-pointer tap-scale flex flex-col items-center text-center"
         >
           <!-- Top Badges -->
           <div class="w-full flex items-center justify-between mb-1.5">
-            <span class="px-2 py-0.5 rounded-lg bg-slate-100 dark:bg-slate-700/80 text-[10px] font-extrabold text-slate-600 dark:text-slate-300 truncate max-w-[76%]">
+            <span class="px-2 py-0.5 rounded-lg bg-slate-100 dark:bg-slate-700/80 text-[10px] font-extrabold text-slate-600 dark:text-slate-300 truncate max-w-[68%]">
               ${this.escapeHtml(lid.prefZh)}
             </span>
-            ${collected ? `
-              <span class="w-5 h-5 rounded-full bg-emerald-500 text-white flex items-center justify-center shrink-0" title="已收集">
-                <i data-lucide="check" class="w-3 h-3 stroke-[3]"></i>
+            ${myCollected ? `
+              <span class="px-1.5 py-0.5 rounded-full bg-emerald-500 text-white text-[9px] font-black flex items-center gap-0.5 shrink-0" title="我已打卡">
+                <i data-lucide="check" class="w-2.5 h-2.5 stroke-[3]"></i><span>我</span>
+              </span>
+            ` : anyCollected ? `
+              <span class="px-1.5 py-0.5 rounded-full bg-amber-500/90 text-white text-[9px] font-black shrink-0" title="有人打卡">
+                友
               </span>
             ` : `<span class="text-[10px] font-bold text-slate-300 dark:text-slate-600">#${lid.id}</span>`}
           </div>
@@ -1991,7 +2059,7 @@ const PokelidsModule = {
               alt="${this.escapeHtml(lid.city)}"
               loading="lazy"
               class="w-24 h-24 rounded-full object-cover ring-4 ${
-                collected ? 'ring-emerald-400/50' : 'ring-slate-100 dark:ring-slate-700/80'
+                myCollected ? 'ring-emerald-400/50' : anyCollected ? 'ring-amber-400/50' : 'ring-slate-100 dark:ring-slate-700/80'
               } shadow-md bg-slate-100 dark:bg-slate-700"
             />
             ${photosCount > 0 ? `
@@ -2086,12 +2154,12 @@ const PokelidsModule = {
     const list = this.state.lids
       .filter(l => stats.collectedIds.has(l.id))
       .map(lid => {
-        const checkins = this.getCheckinsForLid(lid.id);
-        const latest = checkins[0] || null;
-        const photos = this.getLidPhotos(lid.id);
+        const myCheckins = this.getCheckinsForLid(lid.id).filter(c => this.isMyCheckinRecord(c));
+        const latest = myCheckins[0] || null;
+        const photos = this.getLidPhotos(lid.id, true);
         return {
           lid,
-          checkins,
+          checkins: myCheckins,
           latest,
           photos,
           sortKey: latest ? (latest.visitedDate || latest.createdAt || '') : ''
@@ -2108,12 +2176,12 @@ const PokelidsModule = {
       return `
         <div class="space-y-2">
           <h2 class="text-xs font-black text-slate-800 dark:text-white px-1">
-            ✅ 已收集的寶可夢井蓋 <span class="text-[10px] font-bold text-slate-400">(0)</span>
+            ✅ 我已打卡的寶可夢井蓋 <span class="text-[10px] font-bold text-slate-400">(0)</span>
           </h2>
           <div class="p-6 rounded-3xl bg-white dark:bg-slate-800/70 border border-dashed border-slate-200 dark:border-slate-700 text-center space-y-2">
             <div class="text-2xl">🗺️</div>
-            <p class="text-xs font-extrabold text-slate-700 dark:text-slate-200">目前還沒有已收集的井蓋</p>
-            <p class="text-[11px] text-slate-400">在地圖或列表中點開井蓋並按「現場實拍打卡」，收集到的井蓋就會顯示在這裡！</p>
+            <p class="text-xs font-extrabold text-slate-700 dark:text-slate-200">您目前還沒有已打卡的井蓋</p>
+            <p class="text-[11px] text-slate-400">親自打卡或被同行旅伴 @ 標記的井蓋，都會自動收錄在這裡！</p>
           </div>
         </div>
       `;
@@ -2177,7 +2245,7 @@ const PokelidsModule = {
       <div class="space-y-2.5">
         <div class="flex items-center justify-between px-1">
           <h2 class="text-xs font-black text-slate-800 dark:text-white flex items-center gap-1.5">
-            <span>✅ 已收集的寶可夢井蓋</span>
+            <span>✅ 我已打卡的寶可夢井蓋</span>
             <span class="text-[10px] font-bold text-emerald-600 dark:text-emerald-400">(${allCollected.length})</span>
           </h2>
           <span class="text-[10px] font-semibold text-slate-400">依打卡時間排序</span>
@@ -2385,7 +2453,7 @@ const PokelidsModule = {
         <div class="p-5 rounded-3xl bg-gradient-to-br from-rose-600 via-red-600 to-slate-900 text-white shadow-xl shadow-rose-900/20 space-y-4">
           <div class="flex items-start justify-between">
             <div>
-              <p class="text-[11px] font-bold text-rose-100/90 uppercase tracking-wider">全日本井蓋制霸進度</p>
+              <p class="text-[11px] font-bold text-rose-100/90 uppercase tracking-wider">我的全日本井蓋制霸進度</p>
               <div class="flex items-baseline gap-2 mt-1">
                 <span class="text-3xl font-black tracking-tight">${stats.collectedCount}</span>
                 <span class="text-sm font-bold text-white/70">/ ${stats.totalLids} 處</span>
@@ -2443,7 +2511,8 @@ const PokelidsModule = {
       `;
     }
 
-    const collected = this.isLidCollected(lid.id);
+    const myCollected = this.isLidCollectedByMe(lid.id);
+    const anyCollected = this.isLidCollectedByAny(lid.id);
     const checkins = this.getCheckinsForLid(lid.id);
     const dist = this.getDistanceFromUser(lid);
     const coordsStr = `${lid.lat}, ${lid.lng}`;
@@ -2478,12 +2547,16 @@ const PokelidsModule = {
               src="${this.getLargeImgUrl(lid)}"
               alt="${this.escapeHtml(lid.city)}"
               class="w-52 h-52 rounded-full object-cover ring-[6px] ${
-                collected ? 'ring-emerald-400/70' : 'ring-slate-100 dark:ring-slate-700'
+                myCollected ? 'ring-emerald-400/70' : anyCollected ? 'ring-amber-400/70' : 'ring-slate-100 dark:ring-slate-700'
               } shadow-xl bg-slate-100 dark:bg-slate-700"
             />
-            ${collected ? `
+            ${myCollected ? `
               <span class="absolute bottom-2 right-2 px-2.5 py-1 rounded-full bg-emerald-500 text-white text-[11px] font-black shadow-lg border-2 border-white dark:border-slate-800">
-                ✅ 已收集
+                ✅ 我已打卡
+              </span>
+            ` : anyCollected ? `
+              <span class="absolute bottom-2 right-2 px-2.5 py-1 rounded-full bg-amber-500 text-white text-[11px] font-black shadow-lg border-2 border-white dark:border-slate-800">
+                👥 有人打卡
               </span>
             ` : ''}
           </div>
@@ -2521,7 +2594,7 @@ const PokelidsModule = {
           class="w-full py-3.5 px-4 rounded-2xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-black text-xs shadow-lg shadow-emerald-600/25 flex items-center justify-center space-x-2 tap-scale"
         >
           <i data-lucide="camera" class="w-4 h-4"></i>
-          <span>${collected ? '新增實拍照 / 再次打卡' : '現場實拍打卡'}</span>
+          <span>${myCollected ? '新增實拍照 / 再次打卡' : '現場實拍打卡'}</span>
         </button>
 
         <!-- Location & Google Maps Navigation Card -->

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'my-app-v64';
+const CACHE_NAME = 'my-app-v65';
 const ASSETS_TO_CACHE = [
   './',
   './index.html',
