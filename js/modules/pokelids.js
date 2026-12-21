@@ -2,7 +2,7 @@
  * My App - Poké Lids Module (寶可夢井蓋圖鑑 / ポケふた)
  * Interactive Leaflet map with MarkerCluster, multilingual search (繁中/日/英),
  * Google Maps navigation, GPS distance & nearby lookup, wishlist, and
- * Supabase-synced on-site photo check-ins (no notes, photos + date only).
+ * Google Drive (Apps Script) synced on-site photo check-ins (photos + date only).
  */
 const PokelidsModule = {
   id: 'pokelids',
@@ -11,13 +11,6 @@ const PokelidsModule = {
 
   STORAGE_KEY: 'pokelids_records_v1',
   DATA_URL: './js/data/pokelids-data.json',
-  TABLE_NAME: 'pokelids_checkins',
-
-  // Reuse existing Supabase project configuration (same as LarpModule)
-  SUPABASE_CONFIG: {
-    url: 'https://ywzjqvgrxdmguasoxwud.supabase.co',
-    key: 'sb_publishable_NROjEKjPXTWEJlTdhS82uA_yBYaIQeg'
-  },
 
   AREAS: [
     { id: 'all', name: '全部' },
@@ -150,7 +143,7 @@ const PokelidsModule = {
   },
 
   // =========================================================================
-  // Local Storage & Supabase Cloud Sync
+  // Local Storage & Google Drive (Apps Script) Cloud Sync
   // =========================================================================
   loadLocalRecords() {
     const saved = StorageManager.get(this.STORAGE_KEY, []);
@@ -167,31 +160,6 @@ const PokelidsModule = {
       ? settings.userName
       : '玩家';
     return name;
-  },
-
-  async supabaseRequest(path, options = {}) {
-    const url = `${this.SUPABASE_CONFIG.url}/rest/v1${path}`;
-    const headers = {
-      'apikey': this.SUPABASE_CONFIG.key,
-      'Authorization': `Bearer ${this.SUPABASE_CONFIG.key}`,
-      'Content-Type': 'application/json',
-      'Prefer': 'return=representation',
-      ...(options.headers || {})
-    };
-    const res = await fetch(url, { ...options, headers });
-    const text = await res.text();
-    if (!res.ok) {
-      const err = new Error(`Supabase (${res.status}): ${text}`);
-      err.status = res.status;
-      err.body = text;
-      throw err;
-    }
-    if (!text || !text.trim() || res.status === 204) return null;
-    try {
-      return JSON.parse(text);
-    } catch (e) {
-      return null;
-    }
   },
 
   mapRowToRecord(row) {
@@ -219,7 +187,8 @@ const PokelidsModule = {
       user_name: rec.userName || this.getCurrentUserName(),
       status: rec.status === 'wishlist' ? 'wishlist' : 'collected',
       visited_date: rec.visitedDate || null,
-      photos: Array.isArray(rec.photos) ? rec.photos : []
+      photos: Array.isArray(rec.photos) ? rec.photos : [],
+      created_at: rec.createdAt || new Date().toISOString()
     };
   },
 
@@ -229,32 +198,37 @@ const PokelidsModule = {
     this.updateSyncBadgeDOM();
 
     try {
-      // 1. Push any local-only pending records first
+      // 1. Push any local-only pending records to Google Drive first
       const pending = this.state.records.filter(r => r._pendingSync);
-      for (const rec of pending) {
-        try {
-          await this.supabaseRequest(`/${this.TABLE_NAME}`, {
-            method: 'POST',
-            headers: { 'Prefer': 'resolution=merge-duplicates,return=representation' },
-            body: JSON.stringify(this.mapRecordToRow(rec))
-          });
-          delete rec._pendingSync;
-        } catch (pushErr) {
-          console.warn('[Pokelids] Failed to push pending record:', rec.id, pushErr);
-          throw pushErr;
-        }
+      let remoteRows = null;
+      if (pending.length > 0) {
+        const bulkRes = await CloudStorage.post('pokelids_bulk_upsert', {
+          records: pending.map(r => this.mapRecordToRow(r))
+        });
+        remoteRows = Array.isArray(bulkRes.records) ? bulkRes.records : null;
       }
 
-      // 2. Fetch all remote records
-      const rows = await this.supabaseRequest(`/${this.TABLE_NAME}?select=*&order=created_at.desc`);
-      const remoteRecords = (rows || []).map(r => this.mapRowToRecord(r));
+      // 2. Fetch all remote records if not already returned by bulk_upsert
+      if (!remoteRows) {
+        const res = await CloudStorage.get('pokelids_get_all');
+        remoteRows = Array.isArray(res.records) ? res.records : [];
+      }
 
+      // 3. Lossless guard: if remote is empty but local has records (e.g. first migration)
+      if (remoteRows.length === 0 && this.state.records.length > 0) {
+        const bulkRes = await CloudStorage.post('pokelids_bulk_upsert', {
+          records: this.state.records.map(r => this.mapRecordToRow(r))
+        });
+        remoteRows = Array.isArray(bulkRes.records) ? bulkRes.records : [];
+      }
+
+      const remoteRecords = remoteRows.map(r => this.mapRowToRecord(r));
       this.state.records = remoteRecords;
       this.saveLocalRecords();
       this.state.syncStatus = 'synced';
 
       if (isManual) {
-        App.showToast('✅ 井蓋雲端紀錄同步完成！', 'success');
+        App.showToast('✅ Google Drive 井蓋紀錄同步完成！', 'success');
       }
       if (App.activeTab === 'pokelids') {
         this.updateSyncBadgeDOM();
@@ -266,15 +240,14 @@ const PokelidsModule = {
         }
       }
     } catch (err) {
-      console.warn('[Pokelids Sync] Error:', err);
-      const isMissingTable = err.status === 404 || (err.body && err.body.includes('PGRST205'));
-      this.state.syncStatus = isMissingTable ? 'needs_setup' : 'offline';
+      console.warn('[Pokelids Sync] Google Drive error:', err);
+      this.state.syncStatus = err.isNeedsDeploy ? 'needs_setup' : 'offline';
       this.updateSyncBadgeDOM();
       if (isManual) {
-        if (isMissingTable) {
-          App.showToast('請先於 Supabase 建立 pokelids_checkins 資料表（目前使用本機儲存）', 'error');
+        if (err.isNeedsDeploy) {
+          App.showToast('請先於 Google Apps Script 貼上後端程式碼並重新部署新版本', 'error');
         } else {
-          App.showToast('雲端連線失敗，已保留本機紀錄', 'error');
+          App.showToast('Google Drive 連線失敗，已保留本機紀錄', 'error');
         }
       }
     }
@@ -973,7 +946,7 @@ const PokelidsModule = {
   },
 
   // =========================================================================
-  // Wishlist Toggle & Photo Check-in Actions (Supabase + Local)
+  // Wishlist Toggle & Photo Check-in Actions (Google Drive + Local)
   // =========================================================================
   async toggleWishlist(lidId, event = null) {
     if (event) event.stopPropagation();
@@ -988,13 +961,11 @@ const PokelidsModule = {
       App.showToast('已從想去清單移除', 'info');
 
       try {
-        await this.supabaseRequest(`/${this.TABLE_NAME}?id=eq.${encodeURIComponent(existing.id)}`, {
-          method: 'DELETE'
-        });
+        await CloudStorage.post('pokelids_delete', { id: existing.id });
         this.state.syncStatus = 'synced';
       } catch (err) {
         console.warn('[Pokelids] Wishlist delete cloud error:', err);
-        this.state.syncStatus = 'offline';
+        this.state.syncStatus = err.isNeedsDeploy ? 'needs_setup' : 'offline';
       }
       this.updateSyncBadgeDOM();
     } else {
@@ -1016,16 +987,15 @@ const PokelidsModule = {
       App.showToast('⭐ 已加入想去清單！', 'success');
 
       try {
-        await this.supabaseRequest(`/${this.TABLE_NAME}`, {
-          method: 'POST',
-          body: JSON.stringify(this.mapRecordToRow(newRec))
+        await CloudStorage.post('pokelids_upsert', {
+          record: this.mapRecordToRow(newRec)
         });
         delete newRec._pendingSync;
         this.saveLocalRecords();
         this.state.syncStatus = 'synced';
       } catch (err) {
         console.warn('[Pokelids] Wishlist insert cloud error:', err);
-        this.state.syncStatus = (err.status === 404) ? 'needs_setup' : 'offline';
+        this.state.syncStatus = err.isNeedsDeploy ? 'needs_setup' : 'offline';
       }
       this.updateSyncBadgeDOM();
     }
@@ -1311,28 +1281,20 @@ const PokelidsModule = {
     };
 
     try {
-      if (editId) {
-        await this.supabaseRequest(`/${this.TABLE_NAME}?id=eq.${encodeURIComponent(editId)}`, {
-          method: 'PATCH',
-          body: JSON.stringify({
-            user_name: record.userName,
-            visited_date: record.visitedDate,
-            photos: record.photos
-          })
-        });
-      } else {
-        await this.supabaseRequest(`/${this.TABLE_NAME}`, {
-          method: 'POST',
-          body: JSON.stringify(this.mapRecordToRow(record))
-        });
+      const res = await CloudStorage.post('pokelids_upsert', {
+        record: this.mapRecordToRow(record)
+      });
+      if (res && res.record && Array.isArray(res.record.photos)) {
+        // Replace base64 with fast Google Drive image URLs!
+        record.photos = res.record.photos;
       }
       delete record._pendingSync;
       this.state.syncStatus = 'synced';
-      App.showToast(editId ? '✅ 實拍照片已更新至雲端！' : '🎉 打卡成功並已同步雲端！', 'success');
+      App.showToast(editId ? '✅ 實拍照片已更新至 Google Drive！' : '🎉 打卡成功並已上傳至 Google Drive！', 'success');
     } catch (err) {
       console.warn('[Pokelids] Check-in cloud sync error:', err);
-      this.state.syncStatus = (err.status === 404) ? 'needs_setup' : 'offline';
-      App.showToast('已儲存於本機（雲端暫時無法連線，稍後可同步）', 'info');
+      this.state.syncStatus = err.isNeedsDeploy ? 'needs_setup' : 'offline';
+      App.showToast('已儲存於本機（Google Drive 暫時無法連線，稍後可同步）', 'info');
     } finally {
       this.state.submitting = false;
     }
@@ -1349,7 +1311,7 @@ const PokelidsModule = {
     const wish = this.getWishlistRecordForLid(lidId);
     if (wish) {
       this.state.records = this.state.records.filter(r => r.id !== wish.id);
-      this.supabaseRequest(`/${this.TABLE_NAME}?id=eq.${encodeURIComponent(wish.id)}`, { method: 'DELETE' }).catch(() => {});
+      CloudStorage.post('pokelids_delete', { id: wish.id }).catch(() => {});
     }
 
     this.saveLocalRecords();
@@ -1375,14 +1337,12 @@ const PokelidsModule = {
         this.refreshAfterRecordChange(lidId);
 
         try {
-          await this.supabaseRequest(`/${this.TABLE_NAME}?id=eq.${encodeURIComponent(recordId)}`, {
-            method: 'DELETE'
-          });
+          await CloudStorage.post('pokelids_delete', { id: recordId });
           this.state.syncStatus = 'synced';
-          App.showToast('✅ 已從雲端移除打卡紀錄', 'success');
+          App.showToast('✅ 已從 Google Drive 移除打卡紀錄', 'success');
         } catch (err) {
           console.warn('[Pokelids] Delete checkin cloud error:', err);
-          App.showToast('已從本機移除（雲端連線異常）', 'info');
+          App.showToast('已從本機移除（Google Drive 連線異常）', 'info');
         }
         this.updateSyncBadgeDOM();
       }

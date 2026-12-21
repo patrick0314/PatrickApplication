@@ -1,4 +1,4 @@
-const CACHE_NAME = 'my-app-v53';
+const CACHE_NAME = 'my-app-v54';
 const ASSETS_TO_CACHE = [
   './',
   './index.html',
@@ -6,6 +6,7 @@ const ASSETS_TO_CACHE = [
   './css/styles.css',
   './js/vendor/mqtt.min.js',
   './js/storage.js',
+  './js/cloud.js',
   './js/app.js',
   './js/modules/dashboard.js',
   './js/modules/werewolf.js',
@@ -59,8 +60,10 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
 
-  // Do not intercept or cache Supabase cloud API requests or live map tiles
+  // Do not intercept or cache cloud API requests or live map tiles
   if (
+    event.request.url.includes('script.google.com') ||
+    event.request.url.includes('script.googleusercontent.com') ||
     event.request.url.includes('supabase.co') ||
     event.request.url.includes('tile.openstreetmap.org') ||
     event.request.url.includes('basemaps.cartocdn.com')

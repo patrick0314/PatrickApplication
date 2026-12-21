@@ -1,0 +1,465 @@
+/**
+ * ============================================================================
+ * My App — Google Apps Script + Google Drive 雲端後端 API
+ * 支援模組：劇本殺紀錄 (LARP) + 寶可夢井蓋圖鑑 (Poké Lids)
+ *
+ * 【部署／更新步驟】
+ * 1. 將此檔案全部程式碼貼入 Google Apps Script 編輯器的 Code.gs（取代原有內容）並儲存。
+ * 2. 點擊右上角「部署」→「管理部署作業」→ 點擊鉛筆編輯圖示。
+ * 3. 版本選擇「建立新版本」→ 確認：
+ *    - 執行身分：我 (您的 Google 帳號)
+ *    - 誰可以存取：所有人
+ * 4. 點擊「部署」（第一次執行會跳出 Google Drive 權限授權，請點進階→允許）。
+ *    ※ 使用「管理部署作業 → 建立新版本」可保留原本的 /exec 網址不變！
+ * ============================================================================
+ */
+
+const CONFIG = {
+  API_KEY: 'myapp-drive-2026',
+  ROOT_FOLDER_NAME: 'MyApp_Cloud_Data',
+  LARP_DB_FILE: 'larp_db.json',
+  LARP_PHOTO_FOLDER: 'larp_photos',
+  POKELIDS_DB_FILE: 'pokelids_db.json',
+  POKELIDS_PHOTO_FOLDER: 'pokelids_photos'
+};
+
+// ============================================================================
+// HTTP Entry Points (doGet / doPost)
+// ============================================================================
+
+function doGet(e) {
+  try {
+    const params = (e && e.parameter) ? e.parameter : {};
+    if (params.token !== CONFIG.API_KEY) {
+      return jsonResponse({ ok: false, error: 'Unauthorized: invalid token' });
+    }
+
+    const action = params.action || 'ping';
+
+    if (action === 'ping') {
+      ensureDriveStructure();
+      return jsonResponse({
+        ok: true,
+        service: 'MyApp Google Drive Cloud',
+        timestamp: new Date().toISOString()
+      });
+    }
+
+    if (action === 'larp_get_all') {
+      const db = readJsonDb(CONFIG.LARP_DB_FILE, { scripts: [], reviews: [] });
+      return jsonResponse({
+        ok: true,
+        scripts: db.scripts || [],
+        reviews: db.reviews || []
+      });
+    }
+
+    if (action === 'pokelids_get_all') {
+      const db = readJsonDb(CONFIG.POKELIDS_DB_FILE, { records: [] });
+      return jsonResponse({
+        ok: true,
+        records: db.records || []
+      });
+    }
+
+    return jsonResponse({ ok: false, error: 'Unknown GET action: ' + action });
+  } catch (err) {
+    return jsonResponse({ ok: false, error: String(err && err.message ? err.message : err) });
+  }
+}
+
+function doPost(e) {
+  const lock = LockService.getScriptLock();
+  try {
+    lock.waitLock(25000);
+
+    const raw = (e && e.postData && e.postData.contents) ? e.postData.contents : '{}';
+    const body = JSON.parse(raw);
+
+    if (body.token !== CONFIG.API_KEY) {
+      return jsonResponse({ ok: false, error: 'Unauthorized: invalid token' });
+    }
+
+    const action = body.action || '';
+    const dirs = ensureDriveStructure();
+
+    // ---------------- LARP: Create Script ----------------
+    if (action === 'larp_create_script') {
+      const db = readJsonDb(CONFIG.LARP_DB_FILE, { scripts: [], reviews: [] });
+      const script = Object.assign({}, body.script);
+      if (!script.id) script.id = 'script-' + Date.now();
+      if (!script.created_at) script.created_at = new Date().toISOString();
+
+      if (script.cover) {
+        script.cover = saveDataUrlToDriveIfNeeded(script.cover, dirs.larpPhotos, 'cover_' + script.id);
+      }
+
+      db.scripts = (db.scripts || []).filter(function(s) { return String(s.id) !== String(script.id); });
+      db.scripts.unshift(script);
+      writeJsonDb(CONFIG.LARP_DB_FILE, db);
+
+      return jsonResponse({ ok: true, script: script });
+    }
+
+    // ---------------- LARP: Update Script ----------------
+    if (action === 'larp_update_script') {
+      const db = readJsonDb(CONFIG.LARP_DB_FILE, { scripts: [], reviews: [] });
+      const targetId = String(body.id || '');
+      const updates = Object.assign({}, body.updates || {});
+
+      if (updates.cover) {
+        updates.cover = saveDataUrlToDriveIfNeeded(updates.cover, dirs.larpPhotos, 'cover_' + targetId);
+      }
+
+      let updatedScript = null;
+      db.scripts = (db.scripts || []).map(function(s) {
+        if (String(s.id) === targetId) {
+          updatedScript = Object.assign({}, s, updates, { id: s.id });
+          return updatedScript;
+        }
+        return s;
+      });
+
+      if (!updatedScript) {
+        return jsonResponse({ ok: false, error: 'Script not found: ' + targetId });
+      }
+
+      writeJsonDb(CONFIG.LARP_DB_FILE, db);
+      return jsonResponse({ ok: true, script: updatedScript });
+    }
+
+    // ---------------- LARP: Delete Script ----------------
+    if (action === 'larp_delete_script') {
+      const db = readJsonDb(CONFIG.LARP_DB_FILE, { scripts: [], reviews: [] });
+      const targetId = String(body.id || '');
+
+      const removedScript = (db.scripts || []).find(function(s) { return String(s.id) === targetId; });
+      const removedReviews = (db.reviews || []).filter(function(r) { return String(r.script_id) === targetId; });
+
+      db.scripts = (db.scripts || []).filter(function(s) { return String(s.id) !== targetId; });
+      db.reviews = (db.reviews || []).filter(function(r) { return String(r.script_id) !== targetId; });
+      writeJsonDb(CONFIG.LARP_DB_FILE, db);
+
+      // Safely move related Drive photo files to Trash
+      if (removedScript && removedScript.cover) trashDriveUrlIfOwned(removedScript.cover);
+      removedReviews.forEach(function(r) {
+        (r.photos || []).forEach(trashDriveUrlIfOwned);
+      });
+
+      return jsonResponse({ ok: true });
+    }
+
+    // ---------------- LARP: Create Review ----------------
+    if (action === 'larp_create_review') {
+      const db = readJsonDb(CONFIG.LARP_DB_FILE, { scripts: [], reviews: [] });
+      const review = Object.assign({}, body.review);
+      if (!review.id) review.id = 'rev-' + Date.now();
+      if (!review.created_at) review.created_at = new Date().toISOString();
+
+      if (Array.isArray(review.photos) && review.photos.length > 0) {
+        review.photos = review.photos.map(function(p, idx) {
+          return saveDataUrlToDriveIfNeeded(p, dirs.larpPhotos, 'rev_' + review.id + '_' + idx);
+        });
+      } else {
+        review.photos = [];
+      }
+
+      db.reviews = (db.reviews || []).filter(function(r) { return String(r.id) !== String(review.id); });
+      db.reviews.unshift(review);
+      writeJsonDb(CONFIG.LARP_DB_FILE, db);
+
+      return jsonResponse({ ok: true, review: review });
+    }
+
+    // ---------------- LARP: Delete Review ----------------
+    if (action === 'larp_delete_review') {
+      const db = readJsonDb(CONFIG.LARP_DB_FILE, { scripts: [], reviews: [] });
+      const targetId = String(body.id || '');
+
+      const removed = (db.reviews || []).find(function(r) { return String(r.id) === targetId; });
+      db.reviews = (db.reviews || []).filter(function(r) { return String(r.id) !== targetId; });
+      writeJsonDb(CONFIG.LARP_DB_FILE, db);
+
+      if (removed && Array.isArray(removed.photos)) {
+        removed.photos.forEach(trashDriveUrlIfOwned);
+      }
+
+      return jsonResponse({ ok: true });
+    }
+
+    // ---------------- LARP: Lossless Bulk Import (Migration) ----------------
+    if (action === 'larp_bulk_import') {
+      const db = readJsonDb(CONFIG.LARP_DB_FILE, { scripts: [], reviews: [] });
+      const existingScriptIds = {};
+      (db.scripts || []).forEach(function(s) { existingScriptIds[String(s.id)] = true; });
+      const existingReviewIds = {};
+      (db.reviews || []).forEach(function(r) { existingReviewIds[String(r.id)] = true; });
+
+      let importedScripts = 0;
+      let importedReviews = 0;
+
+      (body.scripts || []).forEach(function(rawScript) {
+        if (!rawScript || !rawScript.id || existingScriptIds[String(rawScript.id)]) return;
+        const s = Object.assign({}, rawScript);
+        if (!s.created_at) s.created_at = new Date().toISOString();
+        if (s.cover) {
+          s.cover = saveDataUrlToDriveIfNeeded(s.cover, dirs.larpPhotos, 'cover_' + s.id);
+        }
+        db.scripts.push(s);
+        existingScriptIds[String(s.id)] = true;
+        importedScripts++;
+      });
+
+      (body.reviews || []).forEach(function(rawRev) {
+        if (!rawRev || !rawRev.id || existingReviewIds[String(rawRev.id)]) return;
+        const r = Object.assign({}, rawRev);
+        if (!r.created_at) r.created_at = new Date().toISOString();
+        if (Array.isArray(r.photos)) {
+          r.photos = r.photos.map(function(p, idx) {
+            return saveDataUrlToDriveIfNeeded(p, dirs.larpPhotos, 'rev_' + r.id + '_' + idx);
+          });
+        } else {
+          r.photos = [];
+        }
+        db.reviews.push(r);
+        existingReviewIds[String(r.id)] = true;
+        importedReviews++;
+      });
+
+      writeJsonDb(CONFIG.LARP_DB_FILE, db);
+      return jsonResponse({
+        ok: true,
+        importedScripts: importedScripts,
+        importedReviews: importedReviews,
+        scripts: db.scripts,
+        reviews: db.reviews
+      });
+    }
+
+    // ---------------- Poké Lids: Upsert Check-in / Wishlist ----------------
+    if (action === 'pokelids_upsert') {
+      const db = readJsonDb(CONFIG.POKELIDS_DB_FILE, { records: [] });
+      const rec = Object.assign({}, body.record);
+      if (!rec.id) rec.id = 'chk-' + (rec.lid_id || '0') + '-' + Date.now();
+      if (!rec.created_at) rec.created_at = new Date().toISOString();
+
+      if (Array.isArray(rec.photos) && rec.photos.length > 0) {
+        rec.photos = rec.photos.map(function(p, idx) {
+          return saveDataUrlToDriveIfNeeded(p, dirs.pokelidsPhotos, 'lid_' + rec.lid_id + '_' + rec.id + '_' + idx);
+        });
+      } else {
+        rec.photos = [];
+      }
+
+      let found = false;
+      db.records = (db.records || []).map(function(item) {
+        if (String(item.id) === String(rec.id)) {
+          found = true;
+          return Object.assign({}, item, rec);
+        }
+        return item;
+      });
+      if (!found) {
+        db.records.unshift(rec);
+      }
+
+      writeJsonDb(CONFIG.POKELIDS_DB_FILE, db);
+      return jsonResponse({ ok: true, record: rec });
+    }
+
+    // ---------------- Poké Lids: Delete Record ----------------
+    if (action === 'pokelids_delete') {
+      const db = readJsonDb(CONFIG.POKELIDS_DB_FILE, { records: [] });
+      const targetId = String(body.id || '');
+
+      const removed = (db.records || []).find(function(item) { return String(item.id) === targetId; });
+      db.records = (db.records || []).filter(function(item) { return String(item.id) !== targetId; });
+      writeJsonDb(CONFIG.POKELIDS_DB_FILE, db);
+
+      if (removed && Array.isArray(removed.photos)) {
+        removed.photos.forEach(trashDriveUrlIfOwned);
+      }
+
+      return jsonResponse({ ok: true });
+    }
+
+    // ---------------- Poké Lids: Bulk Upsert (Offline Queue Sync) ----------------
+    if (action === 'pokelids_bulk_upsert') {
+      const db = readJsonDb(CONFIG.POKELIDS_DB_FILE, { records: [] });
+      const mapById = {};
+      (db.records || []).forEach(function(item) { mapById[String(item.id)] = item; });
+
+      (body.records || []).forEach(function(rawRec) {
+        if (!rawRec || !rawRec.id) return;
+        const rec = Object.assign({}, rawRec);
+        if (!rec.created_at) rec.created_at = new Date().toISOString();
+        if (Array.isArray(rec.photos) && rec.photos.length > 0) {
+          rec.photos = rec.photos.map(function(p, idx) {
+            return saveDataUrlToDriveIfNeeded(p, dirs.pokelidsPhotos, 'lid_' + rec.lid_id + '_' + rec.id + '_' + idx);
+          });
+        } else {
+          rec.photos = [];
+        }
+        mapById[String(rec.id)] = rec;
+      });
+
+      const merged = Object.keys(mapById).map(function(k) { return mapById[k]; });
+      merged.sort(function(a, b) {
+        return String(b.created_at || '').localeCompare(String(a.created_at || ''));
+      });
+      db.records = merged;
+      writeJsonDb(CONFIG.POKELIDS_DB_FILE, db);
+
+      return jsonResponse({ ok: true, records: db.records });
+    }
+
+    return jsonResponse({ ok: false, error: 'Unknown POST action: ' + action });
+  } catch (err) {
+    return jsonResponse({ ok: false, error: String(err && err.message ? err.message : err) });
+  } finally {
+    try { lock.releaseLock(); } catch (e) {}
+  }
+}
+
+// ============================================================================
+// Google Drive Helpers
+// ============================================================================
+
+function jsonResponse(obj) {
+  return ContentService
+    .createTextOutput(JSON.stringify(obj))
+    .setMimeType(ContentService.MimeType.JSON);
+}
+
+function getOrCreateFolder(parent, name) {
+  const iter = parent.getFoldersByName(name);
+  if (iter.hasNext()) return iter.next();
+  return parent.createFolder(name);
+}
+
+function ensureDriveStructure() {
+  const rootIter = DriveApp.getFoldersByName(CONFIG.ROOT_FOLDER_NAME);
+  const root = rootIter.hasNext() ? rootIter.next() : DriveApp.createFolder(CONFIG.ROOT_FOLDER_NAME);
+  const larpPhotos = getOrCreateFolder(root, CONFIG.LARP_PHOTO_FOLDER);
+  const pokelidsPhotos = getOrCreateFolder(root, CONFIG.POKELIDS_PHOTO_FOLDER);
+  return { root: root, larpPhotos: larpPhotos, pokelidsPhotos: pokelidsPhotos };
+}
+
+function readJsonDb(fileName, defaultObj) {
+  const dirs = ensureDriveStructure();
+  const iter = dirs.root.getFilesByName(fileName);
+  if (!iter.hasNext()) {
+    dirs.root.createFile(fileName, JSON.stringify(defaultObj), MimeType.PLAIN_TEXT);
+    return defaultObj;
+  }
+  const file = iter.next();
+  const content = file.getBlob().getDataAsString('UTF-8');
+  if (!content || !content.trim()) return defaultObj;
+  try {
+    return JSON.parse(content);
+  } catch (e) {
+    return defaultObj;
+  }
+}
+
+function writeJsonDb(fileName, dataObj) {
+  const dirs = ensureDriveStructure();
+  const iter = dirs.root.getFilesByName(fileName);
+  const payload = JSON.stringify(dataObj);
+  if (iter.hasNext()) {
+    iter.next().setContent(payload);
+  } else {
+    dirs.root.createFile(fileName, payload, MimeType.PLAIN_TEXT);
+  }
+}
+
+function saveDataUrlToDriveIfNeeded(imgStr, folder, filenamePrefix) {
+  if (!imgStr || typeof imgStr !== 'string') return imgStr;
+  // Keep SVG placeholder covers & already-hosted URLs intact
+  if (imgStr.indexOf('data:image/svg+xml') === 0) return imgStr;
+  if (imgStr.indexOf('http://') === 0 || imgStr.indexOf('https://') === 0) return imgStr;
+
+  const match = imgStr.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
+  if (!match) return imgStr;
+
+  const mimeType = match[1];
+  const base64Data = match[2];
+  let ext = 'jpg';
+  if (mimeType.indexOf('webp') !== -1) ext = 'webp';
+  else if (mimeType.indexOf('png') !== -1) ext = 'png';
+  else if (mimeType.indexOf('gif') !== -1) ext = 'gif';
+
+  const bytes = Utilities.base64Decode(base64Data);
+  const safePrefix = String(filenamePrefix || 'img').replace(/[^a-zA-Z0-9_-]/g, '_');
+  const blob = Utilities.newBlob(bytes, mimeType, safePrefix + '_' + Date.now() + '.' + ext);
+  const file = folder.createFile(blob);
+
+  // Make viewable by anyone with link so <img> renders smoothly for all friends
+  file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+
+  // Fast, reliable direct Google image URL (avoids drive.google.com/uc 403 cookie issues)
+  return 'https://lh3.googleusercontent.com/d/' + file.getId() + '=w1200';
+}
+
+function trashDriveUrlIfOwned(url) {
+  if (!url || typeof url !== 'string') return;
+  const match = url.match(/lh3\.googleusercontent\.com\/d\/([a-zA-Z0-9_-]+)/);
+  if (!match) return;
+  try {
+    DriveApp.getFileById(match[1]).setTrashed(true);
+  } catch (e) {
+    // Ignore if already deleted or no permission
+  }
+}
+
+/**
+ * ============================================================================
+ * 【選用】一次性工具：若您未來在 Supabase 恢復了舊專案，可在 GAS 編輯器上方
+ * 直接選取此函式並按「執行」，把 Supabase 裡的所有劇本與心得直接搬進 Google Drive！
+ * （已存在的劇本/心得 ID 不會重複覆蓋）
+ * ============================================================================
+ */
+function migrateLarpFromSupabaseOnce() {
+  const SUPABASE_URL = 'https://ywzjqvgrxdmguasoxwud.supabase.co';
+  const SUPABASE_KEY = 'sb_publishable_NROjEKjPXTWEJlTdhS82uA_yBYaIQeg';
+  const headers = {
+    apikey: SUPABASE_KEY,
+    Authorization: 'Bearer ' + SUPABASE_KEY
+  };
+
+  const sResp = UrlFetchApp.fetch(SUPABASE_URL + '/rest/v1/scripts?select=*&order=created_at.desc', { headers: headers });
+  const rResp = UrlFetchApp.fetch(SUPABASE_URL + '/rest/v1/reviews?select=*&order=created_at.desc', { headers: headers });
+  const scripts = JSON.parse(sResp.getContentText());
+  const reviews = JSON.parse(rResp.getContentText());
+
+  const dirs = ensureDriveStructure();
+  const db = readJsonDb(CONFIG.LARP_DB_FILE, { scripts: [], reviews: [] });
+  const existingS = {};
+  (db.scripts || []).forEach(function(s) { existingS[String(s.id)] = true; });
+  const existingR = {};
+  (db.reviews || []).forEach(function(r) { existingR[String(r.id)] = true; });
+
+  let addedS = 0;
+  let addedR = 0;
+
+  scripts.forEach(function(s) {
+    if (!s || !s.id || existingS[String(s.id)]) return;
+    if (s.cover) s.cover = saveDataUrlToDriveIfNeeded(s.cover, dirs.larpPhotos, 'cover_' + s.id);
+    db.scripts.push(s);
+    addedS++;
+  });
+
+  reviews.forEach(function(r) {
+    if (!r || !r.id || existingR[String(r.id)]) return;
+    if (Array.isArray(r.photos)) {
+      r.photos = r.photos.map(function(p, idx) {
+        return saveDataUrlToDriveIfNeeded(p, dirs.larpPhotos, 'rev_' + r.id + '_' + idx);
+      });
+    }
+    db.reviews.push(r);
+    addedR++;
+  });
+
+  writeJsonDb(CONFIG.LARP_DB_FILE, db);
+  Logger.log('Migration complete! Added scripts: ' + addedS + ', reviews: ' + addedR);
+}

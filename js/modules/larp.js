@@ -12,11 +12,7 @@ const LarpModule = {
   ADMIN_KEY: 'larp_is_admin',
   ADMIN_PASS_KEY: 'larp_admin_passcode',
 
-  // Supabase Cloud Database Configuration
-  SUPABASE_CONFIG: {
-    url: 'https://ywzjqvgrxdmguasoxwud.supabase.co',
-    key: 'sb_publishable_NROjEKjPXTWEJlTdhS82uA_yBYaIQeg'
-  },
+  // Cloud backend now uses Google Apps Script + Google Drive via window.CloudStorage
 
   // Permission checks (特定權限驗證)
   isAdmin() {
@@ -273,35 +269,6 @@ const LarpModule = {
     StorageManager.set(this.STORAGE_KEY, this.state.scripts);
   },
 
-  // Supabase REST Helper (Native fetch, zero dependencies)
-  async supabaseRequest(path, options = {}) {
-    const url = `${this.SUPABASE_CONFIG.url}/rest/v1${path}`;
-    const headers = {
-      'apikey': this.SUPABASE_CONFIG.key,
-      'Authorization': `Bearer ${this.SUPABASE_CONFIG.key}`,
-      'Content-Type': 'application/json',
-      'Prefer': 'return=representation',
-      ...(options.headers || {})
-    };
-
-    const res = await fetch(url, {
-      ...options,
-      headers
-    });
-
-    const text = await res.text();
-    if (!res.ok) {
-      throw new Error(`Supabase error (${res.status}): ${text}`);
-    }
-
-    if (!text || !text.trim() || res.status === 204) return null;
-    try {
-      return JSON.parse(text);
-    } catch (e) {
-      return null;
-    }
-  },
-
   mapRowToScript(row, reviews = []) {
     const types = this.getScriptTypes(row);
     const cover = (row.cover && row.cover.trim().length > 0)
@@ -445,17 +412,37 @@ const LarpModule = {
     this.renderView();
 
     try {
-      // 1. Fetch remote scripts & reviews in parallel
-      const [remoteScripts, remoteReviews] = await Promise.all([
-        this.supabaseRequest('/scripts?select=*&order=created_at.desc'),
-        this.supabaseRequest('/reviews?select=*&order=created_at.desc')
-      ]);
+      // 1. Fetch remote scripts & reviews from Google Drive (via Apps Script)
+      const data = await CloudStorage.get('larp_get_all');
+      const remoteScripts = Array.isArray(data.scripts) ? data.scripts : [];
+      const remoteReviews = Array.isArray(data.reviews) ? data.reviews : [];
 
-      // 2. Process remote scripts & reviews directly (no demo scripts seeded)
-      if (!remoteScripts || remoteScripts.length === 0) {
-        this.state.scripts = [];
-        this.saveScripts();
-      } else {
+      // 2. Lossless Auto-Migration:
+      // If Google Drive is freshly empty but localStorage already has user scripts/reviews,
+      // automatically migrate them UP to Google Drive instead of wiping local data!
+      if (remoteScripts.length === 0 && this.state.scripts.length > 0) {
+        const localScriptRows = this.state.scripts.map(s => this.mapScriptToRow(s));
+        const localReviewRows = [];
+        this.state.scripts.forEach(s => {
+          (s.reviews || []).forEach(r => {
+            localReviewRows.push(this.mapReviewToRow(r, s.id));
+          });
+        });
+
+        const imported = await CloudStorage.post('larp_bulk_import', {
+          scripts: localScriptRows,
+          reviews: localReviewRows
+        });
+
+        this.processRemoteData(imported.scripts || [], imported.reviews || []);
+        this.state.syncStatus = 'synced';
+        this.state.lastSyncedAt = new Date();
+        this.renderView();
+        App.showToast(`📦 已自動將 ${imported.importedScripts || localScriptRows.length} 個劇本與 ${imported.importedReviews || localReviewRows.length} 則心得備份至 Google Drive！`, 'success');
+        return;
+      }
+
+      if (remoteScripts.length > 0) {
         this.processRemoteData(remoteScripts, remoteReviews);
       }
 
@@ -464,14 +451,17 @@ const LarpModule = {
       this.renderView();
 
       if (isManual) {
-        App.showToast('✅ 雲端資料同步完成！', 'success');
+        App.showToast('✅ Google Drive 雲端資料同步完成！', 'success');
       }
     } catch (err) {
-      console.warn('[LARP Sync] Supabase sync error:', err);
+      console.warn('[LARP Sync] Google Drive sync error:', err);
       this.state.syncStatus = 'error';
       this.renderView();
       if (isManual) {
-        App.showToast('雲端同步失敗，已切換為本機離線模式', 'error');
+        const msg = err.isNeedsDeploy
+          ? '請先於 Google Apps Script 貼上程式碼並重新部署新版本'
+          : 'Google Drive 同步失敗，已保留本機資料';
+        App.showToast(msg, 'error');
       }
     }
   },
@@ -2345,27 +2335,31 @@ const LarpModule = {
 
     try {
       this.closeAddReviewModal();
+      let savedReviewRow = null;
       await App.showProgressBar({
         title: '正在發布遊玩心得...',
-        subtitle: `正在將您在《${script.title}》的心得與照片同步至雲端`,
-        durationMs: 5000,
+        subtitle: `正在將您在《${script.title}》的心得與照片同步至 Google Drive`,
+        durationMs: 1800,
         task: async () => {
-          await this.supabaseRequest('/reviews', {
-            method: 'POST',
-            body: JSON.stringify(this.mapReviewToRow(newReview, scriptId))
+          const res = await CloudStorage.post('larp_create_review', {
+            review: this.mapReviewToRow(newReview, scriptId)
           });
+          savedReviewRow = res && res.review ? res.review : null;
         }
       });
 
+      if (savedReviewRow && Array.isArray(savedReviewRow.photos)) {
+        newReview.photos = savedReviewRow.photos;
+      }
       if (!script.reviews) script.reviews = [];
       script.reviews.unshift(newReview);
       this.saveScripts();
       this.state.syncStatus = 'synced';
       this.renderView();
-      App.showToast('🎉 心得已成功同步至雲端！', 'success');
+      App.showToast('🎉 心得已成功同步至 Google Drive！', 'success');
       if ('vibrate' in navigator) navigator.vibrate(30);
     } catch (err) {
-      console.error('[LARP Sync] Failed to sync review to Supabase:', err);
+      console.error('[LARP Sync] Failed to sync review to Google Drive:', err);
       this._reviewDraft = {
         name,
         date,
@@ -2640,18 +2634,22 @@ const LarpModule = {
     };
 
     try {
+      let savedScriptRow = null;
       await App.showProgressBar({
         title: '正在建立劇本...',
-        subtitle: `正在將劇本《${title}》上傳並同步至雲端資料庫`,
-        durationMs: 5000,
+        subtitle: `正在將劇本《${title}》上傳並同步至 Google Drive`,
+        durationMs: 1800,
         task: async () => {
-          await this.supabaseRequest('/scripts', {
-            method: 'POST',
-            body: JSON.stringify(this.mapScriptToRow(newScript))
+          const res = await CloudStorage.post('larp_create_script', {
+            script: this.mapScriptToRow(newScript)
           });
+          savedScriptRow = res && res.script ? res.script : null;
         }
       });
 
+      if (savedScriptRow && savedScriptRow.cover) {
+        newScript.cover = savedScriptRow.cover;
+      }
       this.state.scripts.unshift(newScript);
       this.saveScripts();
       this.state.tempScriptCover = null;
@@ -2662,7 +2660,7 @@ const LarpModule = {
       App.showToast(`✅ 已成功建立劇本《${title}》！`, 'success');
       if ('vibrate' in navigator) navigator.vibrate(30);
     } catch (err) {
-      console.warn('[LARP Sync] Failed to sync new script to Supabase:', err);
+      console.warn('[LARP Sync] Failed to sync new script to Google Drive:', err);
       App.showToast(`建立失敗：${err.message || '雲端連線異常，請稍後再試'}`, 'error');
     }
   },
@@ -2720,21 +2718,23 @@ const LarpModule = {
     };
 
     try {
+      let savedScriptRow = null;
       await App.showProgressBar({
         title: '正在更新劇本...',
-        subtitle: `正在將劇本《${title}》修改內容同步至雲端資料庫`,
-        durationMs: 5000,
+        subtitle: `正在將劇本《${title}》修改內容同步至 Google Drive`,
+        durationMs: 1800,
         task: async () => {
-          await this.supabaseRequest(`/scripts?id=eq.${encodeURIComponent(script.id)}`, {
-            method: 'PATCH',
-            body: JSON.stringify(updatedRow)
+          const res = await CloudStorage.post('larp_update_script', {
+            id: script.id,
+            updates: updatedRow
           });
+          savedScriptRow = res && res.script ? res.script : null;
         }
       });
 
       // Update in-memory script object (All existing reviews are 100% kept intact!)
       script.title = title;
-      script.cover = cover;
+      script.cover = (savedScriptRow && savedScriptRow.cover) ? savedScriptRow.cover : cover;
       script.playerCount = players;
       script.characterSetup = setup;
       script.duration = duration;
@@ -2754,7 +2754,7 @@ const LarpModule = {
       App.showToast(`✅ 已成功更新劇本《${title}》！`, 'success');
       if ('vibrate' in navigator) navigator.vibrate(30);
     } catch (err) {
-      console.warn('[LARP Sync] Failed to update script in Supabase:', err);
+      console.warn('[LARP Sync] Failed to update script in Google Drive:', err);
       App.showToast(`更新失敗：${err.message || '雲端連線異常，請稍後再試'}`, 'error');
     }
   },
@@ -2781,12 +2781,10 @@ const LarpModule = {
         try {
           await App.showProgressBar({
             title: '正在移除心得紀錄...',
-            subtitle: `正在從雲端資料庫永久移除「${reviewerName}」的評價`,
-            durationMs: 5000,
+            subtitle: `正在從 Google Drive 移除「${reviewerName}」的評價`,
+            durationMs: 1500,
             task: async () => {
-              await this.supabaseRequest(`/reviews?id=eq.${encodeURIComponent(reviewId)}`, {
-                method: 'DELETE'
-              });
+              await CloudStorage.post('larp_delete_review', { id: reviewId });
             }
           });
 
@@ -2822,12 +2820,10 @@ const LarpModule = {
         try {
           await App.showProgressBar({
             title: '正在刪除劇本...',
-            subtitle: `正在從雲端資料庫永久刪除《${script.title}》及所有評價`,
-            durationMs: 5000,
+            subtitle: `正在從 Google Drive 刪除《${script.title}》及所有評價`,
+            durationMs: 1500,
             task: async () => {
-              await this.supabaseRequest(`/scripts?id=eq.${encodeURIComponent(scriptId)}`, {
-                method: 'DELETE'
-              });
+              await CloudStorage.post('larp_delete_script', { id: scriptId });
             }
           });
 
