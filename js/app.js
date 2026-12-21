@@ -45,6 +45,13 @@ const App = {
       init: () => LarpModule.init()
     },
     {
+      id: 'pokelids',
+      name: '寶可夢井蓋',
+      icon: 'map-pin',
+      render: () => PokelidsModule.render(),
+      init: () => PokelidsModule.init()
+    },
+    {
       id: 'settings',
       name: '設定',
       icon: 'settings',
@@ -125,6 +132,9 @@ const App = {
       if (targetModule.id === 'larp' && route.scriptId && window.LarpModule) {
         LarpModule.state.currentView = 'detail';
         LarpModule.state.selectedScriptId = route.scriptId;
+      } else if (targetModule.id === 'pokelids' && route.scriptId && window.PokelidsModule) {
+        PokelidsModule.state.currentView = 'detail';
+        PokelidsModule.state.selectedLidId = route.scriptId;
       }
     }
   },
@@ -133,6 +143,7 @@ const App = {
     const route = this.parseRoute();
     const targetTab = (route && route.tab && this.modules.some(m => m.id === route.tab)) ? route.tab : 'dashboard';
     const targetScriptId = (targetTab === 'larp' && route) ? route.scriptId : null;
+    const targetLidId = (targetTab === 'pokelids' && route) ? route.scriptId : null;
 
     let needsRender = false;
 
@@ -151,6 +162,21 @@ const App = {
       } else {
         if (LarpModule.state.currentView !== 'list') {
           LarpModule.state.currentView = 'list';
+          needsRender = true;
+        }
+      }
+    }
+
+    if (targetTab === 'pokelids' && window.PokelidsModule) {
+      if (targetLidId) {
+        if (PokelidsModule.state.currentView !== 'detail' || PokelidsModule.state.selectedLidId !== targetLidId) {
+          PokelidsModule.state.currentView = 'detail';
+          PokelidsModule.state.selectedLidId = targetLidId;
+          needsRender = true;
+        }
+      } else {
+        if (PokelidsModule.state.currentView === 'detail') {
+          PokelidsModule.state.currentView = PokelidsModule.state.activeSubTab || 'map';
           needsRender = true;
         }
       }

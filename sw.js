@@ -1,4 +1,4 @@
-const CACHE_NAME = 'my-app-v52';
+const CACHE_NAME = 'my-app-v53';
 const ASSETS_TO_CACHE = [
   './',
   './index.html',
@@ -12,6 +12,8 @@ const ASSETS_TO_CACHE = [
   './js/modules/codenames.js',
   './js/modules/arthur.js',
   './js/modules/larp.js',
+  './js/modules/pokelids.js',
+  './js/data/pokelids-data.json',
   './js/modules/settings.js',
   './icons/icon-192.png',
   './icons/icon-512.png',
@@ -57,8 +59,12 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
 
-  // Do not intercept or cache Supabase cloud API requests
-  if (event.request.url.includes('supabase.co')) return;
+  // Do not intercept or cache Supabase cloud API requests or live map tiles
+  if (
+    event.request.url.includes('supabase.co') ||
+    event.request.url.includes('tile.openstreetmap.org') ||
+    event.request.url.includes('basemaps.cartocdn.com')
+  ) return;
 
   event.respondWith(
     caches.match(event.request, { ignoreSearch: true }).then((cachedResponse) => {

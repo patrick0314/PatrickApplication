@@ -54,6 +54,17 @@ const DashboardModule = {
       shadow: 'shadow-teal-950/30',
       badgeClass: 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 border border-indigo-200/50 dark:border-indigo-900/30',
       action: () => App.switchTab('larp')
+    },
+    {
+      id: 'pokelids',
+      name: '寶可夢井蓋',
+      category: '日本尋寶',
+      emoji: '🗺️',
+      desc: '全日本 496 處地圖探索 · 導航與實拍打卡',
+      gradient: 'from-rose-950 via-red-900 to-slate-900',
+      shadow: 'shadow-rose-950/30',
+      badgeClass: 'bg-rose-50 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400 border border-rose-200/50 dark:border-rose-900/30',
+      action: () => App.switchTab('pokelids')
     }
   ],
 

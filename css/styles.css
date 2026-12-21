@@ -184,3 +184,123 @@ input, textarea {
 .night-glow {
   animation: nightPulse 3s ease-in-out infinite;
 }
+
+/* ============================================================
+   Poké Lids Interactive Map (Leaflet) Mobile Optimizations
+   ============================================================ */
+.leaflet-container {
+  touch-action: none !important;
+  font-family: inherit !important;
+  z-index: 10 !important;
+  background: #e2e8f0;
+}
+.dark .leaflet-container {
+  background: #0f172a;
+}
+.dark .leaflet-tile-pane {
+  filter: brightness(0.88) contrast(1.05) saturate(0.9);
+}
+.leaflet-control-attribution {
+  font-size: 9px !important;
+  background: rgba(255, 255, 255, 0.72) !important;
+  backdrop-filter: blur(4px);
+  border-top-left-radius: 6px;
+}
+.dark .leaflet-control-attribution {
+  background: rgba(15, 23, 42, 0.75) !important;
+  color: #94a3b8 !important;
+}
+.dark .leaflet-control-attribution a {
+  color: #818cf8 !important;
+}
+
+/* Circular Poké Lid Map Marker */
+.pokelid-pin {
+  width: 40px;
+  height: 40px;
+  border-radius: 9999px;
+  background: #ffffff;
+  border: 2.5px solid #ffffff;
+  box-shadow: 0 3px 10px rgba(15, 23, 42, 0.35);
+  overflow: visible;
+  position: relative;
+  transition: transform 0.16s ease, box-shadow 0.16s ease;
+}
+.pokelid-pin img {
+  width: 100%;
+  height: 100%;
+  border-radius: 9999px;
+  object-fit: cover;
+  display: block;
+}
+.pokelid-pin.is-collected {
+  border-color: #10b981;
+  box-shadow: 0 0 0 2px rgba(16, 185, 129, 0.35), 0 4px 12px rgba(16, 185, 129, 0.4);
+}
+.pokelid-pin.is-wishlist {
+  border-color: #f59e0b;
+  box-shadow: 0 0 0 2px rgba(245, 158, 11, 0.35), 0 4px 12px rgba(245, 158, 11, 0.35);
+}
+.pokelid-pin.is-selected {
+  transform: scale(1.22);
+  border-color: #ef4444;
+  box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.35), 0 8px 18px rgba(15, 23, 42, 0.45);
+  z-index: 999 !important;
+}
+.pokelid-pin-badge {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  width: 16px;
+  height: 16px;
+  border-radius: 9999px;
+  font-size: 9px;
+  line-height: 16px;
+  text-align: center;
+  color: #ffffff;
+  font-weight: 800;
+  border: 1.5px solid #ffffff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3);
+}
+
+/* Custom Cluster Bubble */
+.pokelid-cluster {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9999px;
+  font-weight: 900;
+  color: #ffffff;
+  border: 2.5px solid rgba(255, 255, 255, 0.95);
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.32);
+  background: linear-gradient(135deg, #ef4444 0%, #dc2626 52%, #1e293b 52%, #334155 100%);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
+}
+.pokelid-cluster.has-collected {
+  border-color: #34d399;
+  box-shadow: 0 0 0 2px rgba(16, 185, 129, 0.35), 0 4px 12px rgba(15, 23, 42, 0.35);
+}
+
+/* Pulsing User GPS Dot */
+@keyframes gpsPulse {
+  0% { transform: scale(0.9); opacity: 0.75; }
+  70% { transform: scale(2.4); opacity: 0; }
+  100% { transform: scale(2.4); opacity: 0; }
+}
+.pokelid-user-dot {
+  position: relative;
+  width: 16px;
+  height: 16px;
+  border-radius: 9999px;
+  background: #2563eb;
+  border: 3px solid #ffffff;
+  box-shadow: 0 2px 8px rgba(37, 99, 235, 0.6);
+}
+.pokelid-user-dot::after {
+  content: "";
+  position: absolute;
+  inset: -4px;
+  border-radius: 9999px;
+  background: rgba(59, 130, 246, 0.5);
+  animation: gpsPulse 2s ease-out infinite;
+}
