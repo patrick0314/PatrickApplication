@@ -49,6 +49,8 @@ const PokelidsModule = {
     statusFilter: 'all',    // 'all' | 'collected' | 'uncollected' | 'wishlist'
     sortBy: 'newest',       // 'newest' | 'id' | 'distance'
     listLimit: 40,
+    collectionPrefFilter: 'all',
+    expandedPrefSlug: null,
 
     // User GPS location
     userLocation: null,     // { lat, lng }
@@ -2011,8 +2013,296 @@ const PokelidsModule = {
   },
 
   // =========================================================================
-  // View 3: Collection, Wishlist & Real Photo Gallery
+  // View 3: Collection Album (已收集井蓋圖鑑、想去清單、各縣市原地展開進度)
   // =========================================================================
+  selectCollectionPrefFilter(prefSlug) {
+    this.state.collectionPrefFilter = prefSlug;
+    const wrap = document.getElementById('pokelids-collected-list-wrap');
+    if (wrap) {
+      wrap.innerHTML = this.renderCollectedLidsSectionHTML(this.getStats());
+      if (window.lucide) lucide.createIcons();
+    } else {
+      this.renderView();
+    }
+  },
+
+  toggleCollectionPrefExpand(prefSlug) {
+    this.state.expandedPrefSlug = (this.state.expandedPrefSlug === prefSlug) ? null : prefSlug;
+    const wrap = document.getElementById('pokelids-pref-progress-wrap');
+    if (wrap) {
+      wrap.innerHTML = this.renderPrefProgressSectionHTML(this.getStats());
+      if (window.lucide) lucide.createIcons();
+    } else {
+      this.renderView();
+    }
+  },
+
+  getCollectedLidsSorted(stats) {
+    const list = this.state.lids
+      .filter(l => stats.collectedIds.has(l.id))
+      .map(lid => {
+        const checkins = this.getCheckinsForLid(lid.id);
+        const latest = checkins[0] || null;
+        const photos = this.getLidPhotos(lid.id);
+        return {
+          lid,
+          checkins,
+          latest,
+          photos,
+          sortKey: latest ? (latest.visitedDate || latest.createdAt || '') : ''
+        };
+      });
+    list.sort((a, b) => b.sortKey.localeCompare(a.sortKey));
+    return list;
+  },
+
+  renderCollectedLidsSectionHTML(stats) {
+    const allCollected = this.getCollectedLidsSorted(stats);
+
+    if (allCollected.length === 0) {
+      return `
+        <div class="space-y-2">
+          <h2 class="text-xs font-black text-slate-800 dark:text-white px-1">
+            ✅ 已收集的寶可夢井蓋 <span class="text-[10px] font-bold text-slate-400">(0)</span>
+          </h2>
+          <div class="p-6 rounded-3xl bg-white dark:bg-slate-800/70 border border-dashed border-slate-200 dark:border-slate-700 text-center space-y-2">
+            <div class="text-2xl">🗺️</div>
+            <p class="text-xs font-extrabold text-slate-700 dark:text-slate-200">目前還沒有已收集的井蓋</p>
+            <p class="text-[11px] text-slate-400">在地圖或列表中點開井蓋並按「現場實拍打卡」，收集到的井蓋就會顯示在這裡！</p>
+          </div>
+        </div>
+      `;
+    }
+
+    // Build prefecture filter pills for collected lids (only if > 1 prefecture collected)
+    const prefCounts = {};
+    allCollected.forEach(item => {
+      const slug = item.lid.prefSlug;
+      if (!prefCounts[slug]) {
+        prefCounts[slug] = { slug, zh: item.lid.prefZh, count: 0 };
+      }
+      prefCounts[slug].count++;
+    });
+    const collectedPrefs = Object.values(prefCounts).sort((a, b) => b.count - a.count);
+
+    // Reset filter if current filtered prefecture no longer has collected items
+    if (this.state.collectionPrefFilter !== 'all' && !prefCounts[this.state.collectionPrefFilter]) {
+      this.state.collectionPrefFilter = 'all';
+    }
+
+    const visibleItems = (this.state.collectionPrefFilter === 'all')
+      ? allCollected
+      : allCollected.filter(item => item.lid.prefSlug === this.state.collectionPrefFilter);
+
+    const pillsHtml = collectedPrefs.length > 1 ? `
+      <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+        <button
+          onclick="PokelidsModule.selectCollectionPrefFilter('all')"
+          class="shrink-0 px-2.5 py-1 rounded-full text-[10px] font-bold transition tap-scale ${
+            this.state.collectionPrefFilter === 'all'
+              ? 'bg-emerald-600 text-white shadow-sm'
+              : 'bg-white dark:bg-slate-800 text-slate-500 dark:text-slate-300 border border-slate-200/80 dark:border-slate-700/80'
+          }"
+        >
+          全部 (${allCollected.length})
+        </button>
+        ${collectedPrefs.map(p => `
+          <button
+            onclick="PokelidsModule.selectCollectionPrefFilter('${p.slug}')"
+            class="shrink-0 px-2.5 py-1 rounded-full text-[10px] font-bold transition tap-scale ${
+              this.state.collectionPrefFilter === p.slug
+                ? 'bg-emerald-600 text-white shadow-sm'
+                : 'bg-white dark:bg-slate-800 text-slate-500 dark:text-slate-300 border border-slate-200/80 dark:border-slate-700/80'
+            }"
+          >
+            ${this.escapeHtml(p.zh)} (${p.count})
+          </button>
+        `).join('')}
+      </div>
+    ` : '';
+
+    return `
+      <div class="space-y-2.5">
+        <div class="flex items-center justify-between px-1">
+          <h2 class="text-xs font-black text-slate-800 dark:text-white flex items-center gap-1.5">
+            <span>✅ 已收集的寶可夢井蓋</span>
+            <span class="text-[10px] font-bold text-emerald-600 dark:text-emerald-400">(${allCollected.length})</span>
+          </h2>
+          <span class="text-[10px] font-semibold text-slate-400">依打卡時間排序</span>
+        </div>
+
+        ${pillsHtml}
+
+        <div class="space-y-2.5">
+          ${visibleItems.map(({ lid, latest, photos, checkins }) => {
+            const pokemonText = lid.pokemon.map(p => p.zh).join(' · ');
+            return `
+              <div
+                onclick="PokelidsModule.openDetail('${lid.id}')"
+                class="p-3.5 rounded-3xl bg-white dark:bg-slate-800/90 border border-emerald-200/80 dark:border-emerald-800/60 shadow-sm hover:shadow-md transition cursor-pointer tap-scale space-y-2.5"
+              >
+                <div class="flex items-center gap-3">
+                  <div class="relative shrink-0">
+                    <img
+                      src="${this.getThumbUrl(lid)}"
+                      alt="${this.escapeHtml(lid.city)}"
+                      loading="lazy"
+                      class="w-14 h-14 rounded-full object-cover ring-[3px] ring-emerald-400/70 shadow-sm bg-slate-100 dark:bg-slate-700"
+                    />
+                    <span class="absolute -bottom-0.5 -right-0.5 w-5 h-5 rounded-full bg-emerald-500 text-white text-[10px] font-black flex items-center justify-center border-2 border-white dark:border-slate-800">✓</span>
+                  </div>
+
+                  <div class="flex-1 min-w-0">
+                    <div class="flex items-center gap-1.5 flex-wrap">
+                      <span class="px-2 py-0.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 text-[10px] font-extrabold">
+                        ${this.escapeHtml(lid.prefZh)}
+                      </span>
+                      <span class="text-xs font-black text-slate-900 dark:text-white truncate">
+                        ${this.escapeHtml(lid.city)}
+                      </span>
+                      <span class="text-[10px] font-semibold text-slate-400">#${lid.id}</span>
+                    </div>
+
+                    <p class="text-xs font-bold text-rose-600 dark:text-rose-400 mt-0.5 truncate">
+                      ${this.escapeHtml(pokemonText)}
+                    </p>
+
+                    <div class="flex items-center gap-2 mt-1 text-[10px] text-slate-400 font-semibold">
+                      ${latest ? `<span>📅 ${this.escapeHtml(latest.visitedDate || '已打卡')}</span>` : ''}
+                      ${latest ? `<span>· ${this.escapeHtml(latest.userName)}${checkins.length > 1 ? ` 等 ${checkins.length} 筆` : ''}</span>` : ''}
+                    </div>
+                  </div>
+
+                  <i data-lucide="chevron-right" class="w-4 h-4 text-slate-300 dark:text-slate-600 shrink-0"></i>
+                </div>
+
+                ${photos.length > 0 ? `
+                  <div class="flex items-center gap-2 pt-2 border-t border-slate-100 dark:border-slate-700/60 overflow-x-auto no-scrollbar">
+                    ${photos.slice(0, 4).map(p => {
+                      const cap = `${lid.prefZh} ${lid.city} · ${p.userName} (${p.visitedDate || ''})`;
+                      return `
+                        <div
+                          onclick="event.stopPropagation(); PokelidsModule.openLightbox(this.querySelector('img').src, this.dataset.caption, '${lid.id}')"
+                          data-caption="${this.escapeHtml(cap)}"
+                          class="w-16 h-16 rounded-2xl overflow-hidden bg-slate-100 dark:bg-slate-700 shrink-0 shadow-sm tap-scale"
+                        >
+                          <img src="${p.src}" alt="現場實拍照" loading="lazy" class="w-full h-full object-cover" />
+                        </div>
+                      `;
+                    }).join('')}
+                    ${photos.length > 4 ? `
+                      <span class="shrink-0 px-2.5 py-1 rounded-xl bg-slate-100 dark:bg-slate-700 text-[10px] font-bold text-slate-500 dark:text-slate-300">
+                        +${photos.length - 4} 張
+                      </span>
+                    ` : ''}
+                  </div>
+                ` : ''}
+              </div>
+            `;
+          }).join('')}
+        </div>
+      </div>
+    `;
+  },
+
+  renderPrefProgressSectionHTML(stats) {
+    return `
+      <div class="space-y-2">
+        <div class="flex items-center justify-between px-1">
+          <h2 class="text-xs font-black text-slate-800 dark:text-white">
+            🇯🇵 各都道府縣制霸進度
+          </h2>
+          <span class="text-[10px] font-semibold text-slate-400">點縣市展開圖鑑</span>
+        </div>
+        <div class="grid grid-cols-1 gap-2">
+          ${stats.prefStats.map(p => {
+            const pPct = Math.round((p.collected / p.total) * 100);
+            const isComplete = p.collected > 0 && p.collected === p.total;
+            const isExpanded = this.state.expandedPrefSlug === p.prefSlug;
+            const prefLids = isExpanded
+              ? this.state.lids
+                  .filter(l => l.prefSlug === p.prefSlug)
+                  .sort((a, b) => Number(this.isLidCollected(b.id)) - Number(this.isLidCollected(a.id)))
+              : [];
+
+            return `
+              <div class="rounded-2xl bg-white dark:bg-slate-800/85 border ${
+                isComplete ? 'border-amber-400/80 dark:border-amber-600/70' : 'border-slate-200/80 dark:border-slate-700/70'
+              } shadow-sm overflow-hidden">
+                <button
+                  onclick="PokelidsModule.toggleCollectionPrefExpand('${p.prefSlug}')"
+                  class="w-full p-3 text-left tap-scale space-y-1.5"
+                >
+                  <div class="flex items-center justify-between text-xs">
+                    <span class="font-extrabold text-slate-800 dark:text-white flex items-center gap-1.5">
+                      <span>${this.escapeHtml(p.prefZh)}</span>
+                      ${isComplete ? `<span class="px-1.5 py-0.5 rounded-md bg-amber-100 dark:bg-amber-950/70 text-amber-600 dark:text-amber-400 text-[9px] font-black">👑 制霸</span>` : ''}
+                    </span>
+                    <span class="flex items-center gap-1.5">
+                      <span class="font-bold ${p.collected > 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-400'}">
+                        ${p.collected} / ${p.total}
+                      </span>
+                      <i data-lucide="${isExpanded ? 'chevron-up' : 'chevron-down'}" class="w-3.5 h-3.5 text-slate-400"></i>
+                    </span>
+                  </div>
+                  <div class="w-full h-1.5 rounded-full bg-slate-100 dark:bg-slate-700 overflow-hidden">
+                    <div class="h-full rounded-full ${isComplete ? 'bg-amber-400' : 'bg-emerald-500'}" style="width:${pPct}%"></div>
+                  </div>
+                </button>
+
+                ${isExpanded ? `
+                  <div class="px-3 pb-3 pt-1 border-t border-slate-100 dark:border-slate-700/60 space-y-2.5 fade-in">
+                    <div class="grid grid-cols-3 gap-2">
+                      ${prefLids.map(lid => {
+                        const got = this.isLidCollected(lid.id);
+                        return `
+                          <button
+                            onclick="PokelidsModule.openDetail('${lid.id}')"
+                            class="p-2 rounded-2xl border ${
+                              got
+                                ? 'bg-emerald-50/60 dark:bg-emerald-950/30 border-emerald-300/70 dark:border-emerald-700/60'
+                                : 'bg-slate-50/70 dark:bg-slate-900/40 border-slate-200/60 dark:border-slate-700/50'
+                            } flex flex-col items-center text-center tap-scale"
+                          >
+                            <div class="relative">
+                              <img
+                                src="${this.getThumbUrl(lid)}"
+                                alt="${this.escapeHtml(lid.city)}"
+                                loading="lazy"
+                                class="w-14 h-14 rounded-full object-cover ${
+                                  got ? 'ring-2 ring-emerald-500' : 'opacity-45 grayscale'
+                                }"
+                              />
+                              ${got ? `<span class="absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full bg-emerald-500 text-white text-[9px] font-black flex items-center justify-center border border-white dark:border-slate-800">✓</span>` : ''}
+                            </div>
+                            <span class="text-[10px] font-extrabold ${got ? 'text-slate-900 dark:text-white' : 'text-slate-400'} mt-1.5 line-clamp-1">
+                              ${this.escapeHtml(lid.city)}
+                            </span>
+                            <span class="text-[9px] ${got ? 'text-rose-600 dark:text-rose-400 font-bold' : 'text-slate-400'} line-clamp-1">
+                              ${this.escapeHtml(lid.pokemon.map(x => x.zh).join('·'))}
+                            </span>
+                          </button>
+                        `;
+                      }).join('')}
+                    </div>
+
+                    <button
+                      onclick="PokelidsModule.filterByPrefectureAndShow('${p.prefSlug}', '${p.area}', 'map')"
+                      class="w-full py-2 rounded-xl bg-slate-100 dark:bg-slate-700/70 text-[11px] font-bold text-slate-600 dark:text-slate-300 flex items-center justify-center gap-1.5 tap-scale"
+                    >
+                      <i data-lucide="map" class="w-3.5 h-3.5"></i>
+                      <span>在地圖查看${this.escapeHtml(p.prefZh)}全部 ${p.total} 處井蓋</span>
+                    </button>
+                  </div>
+                ` : ''}
+              </div>
+            `;
+          }).join('')}
+        </div>
+      </div>
+    `;
+  },
+
   renderCollectionView() {
     const stats = this.getStats();
     const pct = stats.totalLids > 0 ? ((stats.collectedCount / stats.totalLids) * 100).toFixed(1) : '0.0';
@@ -2055,6 +2345,11 @@ const PokelidsModule = {
           </div>
         </div>
 
+        <!-- Primary Section: Collected Poké Lids List -->
+        <div id="pokelids-collected-list-wrap">
+          ${this.renderCollectedLidsSectionHTML(stats)}
+        </div>
+
         <!-- Wishlist Section -->
         <div class="space-y-2">
           <div class="flex items-center justify-between px-1">
@@ -2092,65 +2387,9 @@ const PokelidsModule = {
           `}
         </div>
 
-        <!-- On-site Real Photo Gallery -->
-        ${stats.allPhotos.length > 0 ? `
-          <div class="space-y-2">
-            <h2 class="text-xs font-black text-slate-800 dark:text-white px-1">
-              📸 現場實拍相簿牆 (${stats.allPhotos.length})
-            </h2>
-            <div class="grid grid-cols-3 gap-2">
-              ${stats.allPhotos.slice(0, 18).map(p => {
-                const lid = this.state.lids.find(l => l.id === p.lidId);
-                const cap = lid ? `${lid.prefZh} ${lid.city} · ${p.userName} (${p.visitedDate || ''})` : p.userName;
-                return `
-                  <div
-                    onclick="PokelidsModule.openLightbox(this.querySelector('img').src, this.dataset.caption, '${p.lidId}')"
-                    data-caption="${this.escapeHtml(cap)}"
-                    class="relative aspect-square rounded-2xl overflow-hidden bg-slate-200 dark:bg-slate-800 cursor-pointer tap-scale shadow-sm"
-                  >
-                    <img src="${p.src}" alt="" loading="lazy" class="w-full h-full object-cover" />
-                    <div class="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/75 to-transparent px-1.5 py-1">
-                      <p class="text-[9px] font-bold text-white truncate">${lid ? this.escapeHtml(lid.city) : ''}</p>
-                    </div>
-                  </div>
-                `;
-              }).join('')}
-            </div>
-          </div>
-        ` : ''}
-
-        <!-- Prefecture Completion Progress -->
-        <div class="space-y-2">
-          <h2 class="text-xs font-black text-slate-800 dark:text-white px-1">
-            🇯🇵 各都道府縣制霸進度
-          </h2>
-          <div class="grid grid-cols-1 gap-2">
-            ${stats.prefStats.map(p => {
-              const pPct = Math.round((p.collected / p.total) * 100);
-              const isComplete = p.collected > 0 && p.collected === p.total;
-              return `
-                <button
-                  onclick="PokelidsModule.filterByPrefectureAndShow('${p.prefSlug}', '${p.area}', 'map')"
-                  class="w-full p-3 rounded-2xl bg-white dark:bg-slate-800/85 border ${
-                    isComplete ? 'border-amber-400/80 dark:border-amber-600/70' : 'border-slate-200/80 dark:border-slate-700/70'
-                  } shadow-sm text-left tap-scale space-y-1.5"
-                >
-                  <div class="flex items-center justify-between text-xs">
-                    <span class="font-extrabold text-slate-800 dark:text-white flex items-center gap-1.5">
-                      <span>${this.escapeHtml(p.prefZh)}</span>
-                      ${isComplete ? `<span class="px-1.5 py-0.5 rounded-md bg-amber-100 dark:bg-amber-950/70 text-amber-600 dark:text-amber-400 text-[9px] font-black">👑 制霸</span>` : ''}
-                    </span>
-                    <span class="font-bold ${p.collected > 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-400'}">
-                      ${p.collected} / ${p.total}
-                    </span>
-                  </div>
-                  <div class="w-full h-1.5 rounded-full bg-slate-100 dark:bg-slate-700 overflow-hidden">
-                    <div class="h-full rounded-full ${isComplete ? 'bg-amber-400' : 'bg-emerald-500'}" style="width:${pPct}%"></div>
-                  </div>
-                </button>
-              `;
-            }).join('')}
-          </div>
+        <!-- Prefecture Completion Progress (Inline Expandable Album) -->
+        <div id="pokelids-pref-progress-wrap">
+          ${this.renderPrefProgressSectionHTML(stats)}
         </div>
       </div>
     `;
