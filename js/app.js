@@ -228,9 +228,19 @@ const App = {
 
   registerServiceWorker() {
     if ('serviceWorker' in navigator) {
+      let refreshing = false;
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        if (refreshing) return;
+        refreshing = true;
+        window.location.reload();
+      });
+
       window.addEventListener('load', () => {
         navigator.serviceWorker.register('./sw.js')
-          .then((reg) => console.log('[PWA] Service Worker registered:', reg.scope))
+          .then((reg) => {
+            console.log('[PWA] Service Worker registered:', reg.scope);
+            reg.update().catch(() => {});
+          })
           .catch((err) => console.warn('[PWA] Service Worker registration failed:', err));
       });
     }

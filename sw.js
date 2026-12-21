@@ -1,4 +1,4 @@
-const CACHE_NAME = 'my-app-v56';
+const CACHE_NAME = 'my-app-v57';
 const ASSETS_TO_CACHE = [
   './',
   './index.html',
@@ -68,6 +68,34 @@ self.addEventListener('fetch', (event) => {
     event.request.url.includes('cyberjapandata.gsi.go.jp')
   ) return;
 
+  // Network-first for HTML/JS/CSS so mobile PWA always gets the latest update immediately;
+  // falls back cleanly to offline cache when network is unavailable.
+  const url = event.request.url;
+  const isCodeAsset =
+    event.request.mode === 'navigate' ||
+    url.endsWith('/') ||
+    url.includes('.html') ||
+    url.includes('.js') ||
+    url.includes('.css');
+
+  if (isCodeAsset) {
+    event.respondWith(
+      fetch(event.request)
+        .then((networkResponse) => {
+          if (networkResponse && networkResponse.status === 200) {
+            const responseToCache = networkResponse.clone();
+            caches.open(CACHE_NAME).then((cache) => {
+              cache.put(event.request, responseToCache);
+            });
+          }
+          return networkResponse;
+        })
+        .catch(() => caches.match(event.request, { ignoreSearch: true }))
+    );
+    return;
+  }
+
+  // Cache-first for static assets (icons, JSON dataset, images)
   event.respondWith(
     caches.match(event.request, { ignoreSearch: true }).then((cachedResponse) => {
       const fetchPromise = fetch(event.request).then((networkResponse) => {
