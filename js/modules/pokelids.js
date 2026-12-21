@@ -333,6 +333,38 @@ const PokelidsModule = {
     return false;
   },
 
+  // Unified list of all participants on a check-in (no distinction between checker & companions)
+  getRecordParticipants(rec) {
+    if (!rec) return [];
+    const members = window.AuthManager ? AuthManager.getMembers() : [];
+    const memberById = {};
+    members.forEach(m => { memberById[String(m.googleId)] = m; });
+
+    const seen = new Set();
+    const list = [];
+
+    const addOne = (gid, fallbackName, fallbackAvatar) => {
+      const key = gid ? `gid:${gid}` : `name:${fallbackName || ''}`;
+      if (!fallbackName && !gid) return;
+      if (seen.has(key)) return;
+      seen.add(key);
+      const live = gid ? memberById[String(gid)] : null;
+      list.push({
+        googleId: gid ? String(gid) : '',
+        name: (live && (live.nickname || live.name)) || fallbackName || '成員',
+        avatar: (live && live.avatar) || fallbackAvatar || ''
+      });
+    };
+
+    addOne(rec.userGoogleId, rec.userName, rec.userAvatar);
+    if (Array.isArray(rec.taggedUsers)) {
+      rec.taggedUsers.forEach(u => {
+        if (u) addOne(u.googleId, u.name, u.avatar);
+      });
+    }
+    return list;
+  },
+
   isLidCollectedByMe(lidId) {
     return this.state.records.some(r => r.lidId === String(lidId) && this.isMyCheckinRecord(r));
   },
@@ -1102,36 +1134,24 @@ const PokelidsModule = {
 
         <!-- Modal Body -->
         <div class="p-5 space-y-4 overflow-y-auto">
-          <div class="grid grid-cols-2 gap-3">
-            <div>
-              <label class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1.5">打卡帳號</label>
-              <div class="w-full px-3 py-2 rounded-2xl bg-slate-100/80 dark:bg-slate-800/90 border border-slate-200/80 dark:border-slate-700/80 flex items-center gap-2 min-h-[38px]">
-                ${(existing ? existing.userAvatar : (gUser && gUser.avatar))
-                  ? `<img src="${this.escapeHtml(existing ? existing.userAvatar : gUser.avatar)}" alt="" referrerpolicy="no-referrer" class="w-5 h-5 rounded-full object-cover shrink-0" />`
-                  : `<span class="w-5 h-5 rounded-full bg-emerald-500 text-white text-[10px] font-black flex items-center justify-center shrink-0">${this.escapeHtml(defaultName.slice(0, 1))}</span>`
-                }
-                <span class="text-xs font-extrabold text-slate-800 dark:text-white truncate">${this.escapeHtml(defaultName)}</span>
-              </div>
-            </div>
-            <div>
-              <label class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1.5">踩點日期</label>
-              <input
-                type="date"
-                id="pokelid-checkin-date"
-                value="${this.escapeHtml(defaultDate)}"
-                class="w-full px-3 py-2 rounded-2xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-500 min-h-[38px]"
-              />
-            </div>
+          <div>
+            <label class="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1.5">踩點日期</label>
+            <input
+              type="date"
+              id="pokelid-checkin-date"
+              value="${this.escapeHtml(defaultDate)}"
+              class="w-full px-3.5 py-2.5 rounded-2xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-500"
+            />
           </div>
 
-          <!-- @ Tag Google Signed-in Companions -->
+          <!-- Unified Participants Selector (No checker vs companion distinction) -->
           <div class="space-y-1.5">
             <div class="flex items-center justify-between">
               <label class="text-[11px] font-bold text-slate-500 dark:text-slate-400">
-                @ 標記同行旅伴 <span class="font-normal text-slate-400">(已登入 Google 成員)</span>
+                👥 打卡成員 <span class="font-normal text-slate-400">(點選一起打卡的成員)</span>
               </label>
-              <span id="pokelid-tagged-count" class="text-[10px] font-extrabold text-indigo-600 dark:text-indigo-400">
-                ${this.state.tempTaggedUsers.length > 0 ? `已標記 ${this.state.tempTaggedUsers.length} 人` : ''}
+              <span id="pokelid-tagged-count" class="text-[10px] font-extrabold text-emerald-600 dark:text-emerald-400">
+                共 ${1 + this.state.tempTaggedUsers.length} 人
               </span>
             </div>
             <div id="pokelid-tag-members-wrap" class="p-2.5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/70 dark:border-slate-700/60">
@@ -1204,46 +1224,68 @@ const PokelidsModule = {
 
   renderTagMembersSelectorHTML() {
     const allMembers = window.AuthManager ? AuthManager.getMembers() : [];
-    const myGoogleId = (window.AuthManager && AuthManager.isGoogleLoggedIn())
-      ? String(AuthManager.getUser().googleId)
-      : '';
+    const existing = this.state.checkinEditRecordId
+      ? this.state.records.find(r => r.id === this.state.checkinEditRecordId)
+      : null;
 
-    // Exclude self if currently signed in with Google (unless editing someone else's record)
-    const selectable = allMembers.filter(m => String(m.googleId) !== myGoogleId);
+    const primaryGid = existing
+      ? String(existing.userGoogleId || '')
+      : this.getMyGoogleId();
+    const primaryName = existing
+      ? (existing.userName || '成員')
+      : this.getCurrentUserName();
+    const primaryAvatar = existing
+      ? (existing.userAvatar || '')
+      : ((window.AuthManager && AuthManager.isGoogleLoggedIn()) ? (AuthManager.getUser().avatar || '') : '');
 
-    if (selectable.length === 0) {
-      return `
-        <p class="text-[11px] text-slate-400 text-center py-1">
-          ${allMembers.length === 0
-            ? '尚無已登入 Google 的成員，請點右上角「登入」後即可被 @ 標記'
-            : '目前沒有其他已登入 Google 的同行旅伴，請朋友登入 Google 後即可在此 @ 標記'}
-        </p>
-      `;
+    // Build unified member chips (primary member always included + all other Google members)
+    const chips = [];
+    const seenIds = new Set();
+
+    const livePrimary = allMembers.find(m => primaryGid && String(m.googleId) === primaryGid);
+    if (primaryGid || primaryName) {
+      if (primaryGid) seenIds.add(primaryGid);
+      chips.push({
+        googleId: primaryGid,
+        name: (livePrimary && (livePrimary.nickname || livePrimary.name)) || primaryName,
+        avatar: (livePrimary && livePrimary.avatar) || primaryAvatar,
+        isPrimary: true
+      });
     }
+
+    allMembers.forEach(m => {
+      const gid = String(m.googleId || '');
+      if (!gid || seenIds.has(gid)) return;
+      seenIds.add(gid);
+      chips.push({
+        googleId: gid,
+        name: m.nickname || m.name || '成員',
+        avatar: m.avatar || '',
+        isPrimary: false
+      });
+    });
 
     const selectedIds = new Set((this.state.tempTaggedUsers || []).map(u => String(u.googleId)));
 
     return `
       <div class="flex flex-wrap gap-1.5">
-        ${selectable.map(m => {
-          const gid = String(m.googleId);
-          const isSelected = selectedIds.has(gid);
-          const displayName = m.nickname || m.name || '成員';
+        ${chips.map(m => {
+          const isSelected = m.isPrimary || selectedIds.has(m.googleId);
           return `
             <button
               type="button"
-              onclick="PokelidsModule.toggleTagMember('${this.escapeHtml(gid)}')"
-              class="inline-flex items-center gap-1.5 pl-1 pr-2.5 py-1 rounded-full text-[11px] font-bold transition tap-scale border ${
+              ${m.isPrimary ? 'disabled' : `onclick="PokelidsModule.toggleTagMember('${this.escapeHtml(m.googleId)}')"`}
+              class="inline-flex items-center gap-1.5 pl-1 pr-2.5 py-1 rounded-full text-[11px] font-bold transition border ${
                 isSelected
-                  ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm'
-                  : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700'
-              }"
+                  ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm'
+                  : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 tap-scale'
+              } ${m.isPrimary ? 'opacity-95 cursor-default' : 'tap-scale'}"
             >
               ${m.avatar
                 ? `<img src="${this.escapeHtml(m.avatar)}" alt="" referrerpolicy="no-referrer" class="w-5 h-5 rounded-full object-cover" />`
-                : `<span class="w-5 h-5 rounded-full ${isSelected ? 'bg-white/25 text-white' : 'bg-indigo-500/15 text-indigo-600'} text-[9px] font-black flex items-center justify-center">${this.escapeHtml(displayName.slice(0, 1))}</span>`
+                : `<span class="w-5 h-5 rounded-full ${isSelected ? 'bg-white/25 text-white' : 'bg-emerald-500/15 text-emerald-600'} text-[9px] font-black flex items-center justify-center">${this.escapeHtml(m.name.slice(0, 1))}</span>`
               }
-              <span>@${this.escapeHtml(displayName)}</span>
+              <span>${this.escapeHtml(m.name)}</span>
               ${isSelected ? `<span class="text-[10px] font-black">✓</span>` : ''}
             </button>
           `;
@@ -1277,9 +1319,7 @@ const PokelidsModule = {
     }
     const countEl = document.getElementById('pokelid-tagged-count');
     if (countEl) {
-      countEl.textContent = this.state.tempTaggedUsers.length > 0
-        ? `已標記 ${this.state.tempTaggedUsers.length} 人`
-        : '';
+      countEl.textContent = `共 ${1 + (this.state.tempTaggedUsers || []).length} 人`;
     }
   },
 
@@ -2289,12 +2329,7 @@ const PokelidsModule = {
 
                     <div class="flex items-center gap-1.5 flex-wrap mt-1 text-[10px] text-slate-400 font-semibold">
                       ${latest ? `<span>📅 ${this.escapeHtml(latest.visitedDate || '已打卡')}</span>` : ''}
-                      ${latest ? `<span>· ${this.escapeHtml(latest.userName)}${checkins.length > 1 ? ` 等 ${checkins.length} 筆` : ''}</span>` : ''}
-                      ${(latest && Array.isArray(latest.taggedUsers) && latest.taggedUsers.length > 0) ? `
-                        <span class="text-indigo-500 dark:text-indigo-400 font-bold">
-                          · ${latest.taggedUsers.map(u => '@' + this.escapeHtml(u.name)).join(' ')}
-                        </span>
-                      ` : ''}
+                      ${latest ? `<span>· ${this.escapeHtml(this.getRecordParticipants(latest).map(u => u.name).join('、'))}${checkins.length > 1 ? ` (${checkins.length} 筆)` : ''}</span>` : ''}
                     </div>
                   </div>
 
@@ -2670,31 +2705,35 @@ const PokelidsModule = {
             </div>
           ` : `
             <div class="space-y-2.5">
-              ${checkins.map(c => `
+              ${checkins.map(c => {
+                const participants = this.getRecordParticipants(c);
+                const participantNames = participants.map(u => u.name).join('、');
+                return `
                 <div class="p-4 rounded-3xl bg-white dark:bg-slate-800/90 border border-slate-200/80 dark:border-slate-700/70 shadow-sm space-y-3">
-                  <div class="flex items-center justify-between">
-                    <div class="flex items-center gap-2.5">
-                      ${c.userAvatar
-                        ? `<img src="${this.escapeHtml(c.userAvatar)}" alt="" referrerpolicy="no-referrer" class="w-8 h-8 rounded-full object-cover ring-2 ring-emerald-500/40 shrink-0" />`
-                        : `<div class="w-8 h-8 rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 font-black text-xs flex items-center justify-center shrink-0">${this.escapeHtml((c.userName || '玩').slice(0, 1))}</div>`
-                      }
-                      <div>
-                        <div class="text-xs font-black text-slate-900 dark:text-white flex items-center gap-1.5 flex-wrap">
-                          <span>${this.escapeHtml(c.userName)}</span>
-                          ${c.userGoogleId ? `<span class="text-[9px] px-1.5 py-0.5 rounded bg-emerald-50 dark:bg-emerald-950/70 text-emerald-600 dark:text-emerald-400 font-bold">Google</span>` : ''}
-                          ${c._pendingSync ? `<span class="text-[9px] px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950 text-amber-600 dark:text-amber-400 font-bold">待同步</span>` : ''}
-                        </div>
-                        <div class="text-[10px] font-semibold text-slate-400">
-                          📅 ${this.escapeHtml(c.visitedDate || '已打卡')}
-                        </div>
+                  <div class="flex items-start justify-between gap-2">
+                    <div class="space-y-1.5 min-w-0 flex-1">
+                      <div class="flex items-center gap-1.5 flex-wrap">
+                        ${participants.map(u => `
+                          <span class="inline-flex items-center gap-1.5 pl-1 pr-2.5 py-0.5 rounded-full bg-slate-100 dark:bg-slate-700/80 border border-slate-200/70 dark:border-slate-600/60 text-xs font-extrabold text-slate-900 dark:text-white">
+                            ${u.avatar
+                              ? `<img src="${this.escapeHtml(u.avatar)}" alt="" referrerpolicy="no-referrer" class="w-5 h-5 rounded-full object-cover" />`
+                              : `<span class="w-5 h-5 rounded-full bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 text-[10px] font-black flex items-center justify-center">${this.escapeHtml((u.name || '玩').slice(0, 1))}</span>`
+                            }
+                            <span>${this.escapeHtml(u.name)}</span>
+                          </span>
+                        `).join('')}
+                        ${c._pendingSync ? `<span class="text-[9px] px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950 text-amber-600 dark:text-amber-400 font-bold">待同步</span>` : ''}
+                      </div>
+                      <div class="text-[10px] font-semibold text-slate-400 pl-0.5">
+                        📅 ${this.escapeHtml(c.visitedDate || '已打卡')}
                       </div>
                     </div>
 
-                    <div class="flex items-center gap-1">
+                    <div class="flex items-center gap-1 shrink-0">
                       <button
                         onclick="PokelidsModule.openCheckinModal('${lid.id}', '${c.id}')"
                         class="p-1.5 rounded-xl text-slate-400 hover:text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-950/50 tap-scale"
-                        title="編輯相片或 @ 旅伴"
+                        title="編輯相片或成員"
                       >
                         <i data-lucide="image-plus" class="w-4 h-4"></i>
                       </button>
@@ -2708,27 +2747,12 @@ const PokelidsModule = {
                     </div>
                   </div>
 
-                  ${(Array.isArray(c.taggedUsers) && c.taggedUsers.length > 0) ? `
-                    <div class="flex items-center gap-1.5 flex-wrap">
-                      <span class="text-[10px] font-bold text-slate-400">同行：</span>
-                      ${c.taggedUsers.map(u => `
-                        <span class="inline-flex items-center gap-1 pl-1 pr-2 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-950/50 border border-indigo-200/60 dark:border-indigo-800/50 text-[10px] font-extrabold text-indigo-700 dark:text-indigo-300">
-                          ${u.avatar
-                            ? `<img src="${this.escapeHtml(u.avatar)}" alt="" referrerpolicy="no-referrer" class="w-4 h-4 rounded-full object-cover" />`
-                            : `<span class="w-4 h-4 rounded-full bg-indigo-500 text-white text-[8px] flex items-center justify-center">${this.escapeHtml((u.name || '@').slice(0, 1))}</span>`
-                          }
-                          <span>@${this.escapeHtml(u.name)}</span>
-                        </span>
-                      `).join('')}
-                    </div>
-                  ` : ''}
-
                   ${(c.photos && c.photos.length > 0) ? `
                     <div class="grid ${c.photos.length === 1 ? 'grid-cols-1' : c.photos.length === 2 ? 'grid-cols-2' : 'grid-cols-3'} gap-2">
                       ${c.photos.map(src => `
                         <div
                           onclick="PokelidsModule.openLightbox(this.querySelector('img').src, this.dataset.caption)"
-                          data-caption="${this.escapeHtml(lid.prefZh + ' ' + lid.city + ' · ' + c.userName + ' (' + (c.visitedDate || '') + ')')}"
+                          data-caption="${this.escapeHtml(lid.prefZh + ' ' + lid.city + ' · ' + participantNames + ' (' + (c.visitedDate || '') + ')')}"
                           class="${c.photos.length === 1 ? 'aspect-[4/3]' : 'aspect-square'} rounded-2xl overflow-hidden bg-slate-100 dark:bg-slate-700 cursor-pointer tap-scale"
                         >
                           <img src="${src}" alt="現場實拍照" loading="lazy" class="w-full h-full object-cover" />
@@ -2744,7 +2768,8 @@ const PokelidsModule = {
                     </div>
                   `}
                 </div>
-              `).join('')}
+              `;
+              }).join('')}
             </div>
           `}
         </div>
