@@ -1,7 +1,7 @@
 /**
  * My App - Poké Lids Module (寶可夢井蓋圖鑑 / ポケふた)
  * Interactive Leaflet map with MarkerCluster, multilingual search (繁中/日/英),
- * Google Maps navigation, GPS distance & nearby lookup, wishlist, and
+ * Google Maps navigation, GPS distance & nearby lookup, and
  * Google Drive (Apps Script) synced on-site photo check-ins (photos + date only).
  */
 const PokelidsModule = {
@@ -38,7 +38,7 @@ const PokelidsModule = {
     dataError: null,
     dataUpdatedAt: '',
 
-    // Cloud & local records: [{ id, lidId, userName, status: 'collected'|'wishlist', visitedDate, photos: [], createdAt, _pendingSync? }]
+    // Cloud & local records: [{ id, lidId, userName, status: 'collected', visitedDate, photos: [], createdAt, _pendingSync? }]
     records: [],
     syncStatus: 'idle',     // 'idle' | 'syncing' | 'synced' | 'offline' | 'needs_setup'
 
@@ -46,10 +46,11 @@ const PokelidsModule = {
     searchQuery: '',
     selectedArea: 'all',
     selectedPref: 'all',
-    statusFilter: 'all',    // 'all' | 'collected' | 'uncollected' | 'wishlist'
+    statusFilter: 'all',    // 'all' | 'collected' | 'uncollected'
     sortBy: 'newest',       // 'newest' | 'id' | 'distance'
     listLimit: 40,
     collectionPrefFilter: 'all',
+    collectionShowAll: false,
     expandedPrefSlug: null,
 
     // User GPS location
@@ -190,7 +191,7 @@ const PokelidsModule = {
       userGoogleId: row.user_google_id || '',
       userAvatar: row.user_avatar || '',
       taggedUsers: taggedUsers,
-      status: row.status === 'wishlist' ? 'wishlist' : 'collected',
+      status: 'collected',
       visitedDate: row.visited_date || '',
       photos: photos,
       createdAt: row.created_at || new Date().toISOString()
@@ -205,7 +206,7 @@ const PokelidsModule = {
       user_google_id: rec.userGoogleId || '',
       user_avatar: rec.userAvatar || '',
       tagged_users: Array.isArray(rec.taggedUsers) ? rec.taggedUsers : [],
-      status: rec.status === 'wishlist' ? 'wishlist' : 'collected',
+      status: 'collected',
       visited_date: rec.visitedDate || null,
       photos: Array.isArray(rec.photos) ? rec.photos : [],
       created_at: rec.createdAt || new Date().toISOString()
@@ -303,16 +304,8 @@ const PokelidsModule = {
       .sort((a, b) => (b.visitedDate || b.createdAt || '').localeCompare(a.visitedDate || a.createdAt || ''));
   },
 
-  getWishlistRecordForLid(lidId) {
-    return this.state.records.find(r => r.lidId === String(lidId) && r.status === 'wishlist') || null;
-  },
-
   isLidCollected(lidId) {
     return this.state.records.some(r => r.lidId === String(lidId) && r.status === 'collected');
-  },
-
-  isLidWishlisted(lidId) {
-    return this.state.records.some(r => r.lidId === String(lidId) && r.status === 'wishlist');
   },
 
   getLidPhotos(lidId) {
@@ -326,7 +319,6 @@ const PokelidsModule = {
 
   getStats() {
     const collectedIds = new Set();
-    const wishlistIds = new Set();
     let totalPhotos = 0;
     const allPhotos = [];
 
@@ -343,8 +335,6 @@ const PokelidsModule = {
             recordId: r.id
           });
         });
-      } else if (r.status === 'wishlist') {
-        wishlistIds.add(r.lidId);
       }
     });
 
@@ -378,9 +368,7 @@ const PokelidsModule = {
     return {
       totalLids: this.state.lids.length,
       collectedCount: collectedIds.size,
-      wishlistCount: wishlistIds.size,
       collectedIds,
-      wishlistIds,
       totalPhotos,
       allPhotos,
       visitedPrefsCount,
@@ -471,7 +459,6 @@ const PokelidsModule = {
 
       if (status === 'collected' && !this.isLidCollected(lid.id)) return false;
       if (status === 'uncollected' && this.isLidCollected(lid.id)) return false;
-      if (status === 'wishlist' && !this.isLidWishlisted(lid.id)) return false;
 
       if (q) {
         const terms = q.split(/\s+/).filter(Boolean);
@@ -855,20 +842,15 @@ const PokelidsModule = {
 
   buildMarkerIcon(lid) {
     const collected = this.isLidCollected(lid.id);
-    const wishlisted = this.isLidWishlisted(lid.id);
     const selected = this.state.mapSelectedLidId === lid.id;
 
     let cls = 'pokelid-pin';
     if (collected) cls += ' is-collected';
-    else if (wishlisted) cls += ' is-wishlist';
     if (selected) cls += ' is-selected';
 
-    let badge = '';
-    if (collected) {
-      badge = `<span class="pokelid-pin-badge" style="background:#10b981;">✓</span>`;
-    } else if (wishlisted) {
-      badge = `<span class="pokelid-pin-badge" style="background:#f59e0b;">★</span>`;
-    }
+    const badge = collected
+      ? `<span class="pokelid-pin-badge" style="background:#10b981;">✓</span>`
+      : '';
 
     return L.divIcon({
       html: `<div class="${cls}"><img src="${this.getThumbUrl(lid)}" alt="" loading="lazy" />${badge}</div>`,
@@ -993,61 +975,8 @@ const PokelidsModule = {
   },
 
   // =========================================================================
-  // Wishlist Toggle & Photo Check-in Actions (Google Drive + Local)
+  // Photo Check-in Actions (Google Drive + Local)
   // =========================================================================
-  async toggleWishlist(lidId, event = null) {
-    if (event) event.stopPropagation();
-    const sid = String(lidId);
-    const existing = this.getWishlistRecordForLid(sid);
-
-    if (existing) {
-      // Remove wishlist
-      this.state.records = this.state.records.filter(r => r.id !== existing.id);
-      this.saveLocalRecords();
-      this.refreshAfterRecordChange(sid);
-      App.showToast('已從想去清單移除', 'info');
-
-      try {
-        await CloudStorage.post('pokelids_delete', { id: existing.id });
-        this.state.syncStatus = 'synced';
-      } catch (err) {
-        console.warn('[Pokelids] Wishlist delete cloud error:', err);
-        this.state.syncStatus = err.isNeedsDeploy ? 'needs_setup' : 'offline';
-      }
-      this.updateSyncBadgeDOM();
-    } else {
-      // Add wishlist
-      const newRec = {
-        id: `wish-${sid}-${Date.now()}`,
-        lidId: sid,
-        userName: this.getCurrentUserName(),
-        status: 'wishlist',
-        visitedDate: '',
-        photos: [],
-        createdAt: new Date().toISOString(),
-        _pendingSync: true
-      };
-      this.state.records.unshift(newRec);
-      this.saveLocalRecords();
-      this.refreshAfterRecordChange(sid);
-      if ('vibrate' in navigator) navigator.vibrate(15);
-      App.showToast('⭐ 已加入想去清單！', 'success');
-
-      try {
-        await CloudStorage.post('pokelids_upsert', {
-          record: this.mapRecordToRow(newRec)
-        });
-        delete newRec._pendingSync;
-        this.saveLocalRecords();
-        this.state.syncStatus = 'synced';
-      } catch (err) {
-        console.warn('[Pokelids] Wishlist insert cloud error:', err);
-        this.state.syncStatus = err.isNeedsDeploy ? 'needs_setup' : 'offline';
-      }
-      this.updateSyncBadgeDOM();
-    }
-  },
-
   refreshAfterRecordChange(lidId) {
     if (this.state.currentView === 'map') {
       const marker = this._markersById[lidId];
@@ -1475,13 +1404,6 @@ const PokelidsModule = {
       this.state.records.unshift(record);
     }
 
-    // If this lid was in wishlist, automatically clear wishlist since we collected it!
-    const wish = this.getWishlistRecordForLid(lidId);
-    if (wish) {
-      this.state.records = this.state.records.filter(r => r.id !== wish.id);
-      CloudStorage.post('pokelids_delete', { id: wish.id }).catch(() => {});
-    }
-
     this.saveLocalRecords();
     this.closeCheckinModal();
     if ('vibrate' in navigator) navigator.vibrate(25);
@@ -1797,8 +1719,7 @@ const PokelidsModule = {
     const statuses = [
       { id: 'all', label: '全部狀態' },
       { id: 'collected', label: '✅ 已收集' },
-      { id: 'uncollected', label: '⭕ 未收集' },
-      { id: 'wishlist', label: '⭐ 想去清單' }
+      { id: 'uncollected', label: '⭕ 未收集' }
     ];
 
     const statusHtml = statuses.map(s => {
@@ -1911,7 +1832,6 @@ const PokelidsModule = {
     }
 
     const collected = this.isLidCollected(lid.id);
-    const wishlisted = this.isLidWishlisted(lid.id);
     const photosCount = this.getLidPhotos(lid.id).length;
     const dist = this.getDistanceFromUser(lid);
     const pokemonText = lid.pokemon.map(p => p.zh).join(' · ');
@@ -1923,7 +1843,7 @@ const PokelidsModule = {
             <img
               src="${this.getThumbUrl(lid)}"
               alt="${this.escapeHtml(lid.city)}"
-              class="w-16 h-16 rounded-full object-cover ring-4 ${collected ? 'ring-emerald-400/60' : wishlisted ? 'ring-amber-400/60' : 'ring-slate-100 dark:ring-slate-700'} shadow-md"
+              class="w-16 h-16 rounded-full object-cover ring-4 ${collected ? 'ring-emerald-400/60' : 'ring-slate-100 dark:ring-slate-700'} shadow-md"
             />
             ${collected ? `<span class="absolute -top-1 -right-1 w-5 h-5 rounded-full bg-emerald-500 text-white text-[10px] font-black flex items-center justify-center border-2 border-white dark:border-slate-800">✓</span>` : ''}
           </div>
@@ -1946,18 +1866,6 @@ const PokelidsModule = {
               ${photosCount > 0 ? ` · 📸 ${photosCount} 張實拍` : ''}
             </p>
           </div>
-
-          <button
-            onclick="PokelidsModule.toggleWishlist('${lid.id}', event)"
-            class="w-9 h-9 rounded-2xl flex items-center justify-center shrink-0 tap-scale transition ${
-              wishlisted
-                ? 'bg-amber-100 dark:bg-amber-950/60 text-amber-500'
-                : 'bg-slate-100 dark:bg-slate-700/70 text-slate-400'
-            }"
-            title="${wishlisted ? '移出想去清單' : '加入想去清單'}"
-          >
-            <i data-lucide="star" class="w-4 h-4 ${wishlisted ? 'fill-current' : ''}"></i>
-          </button>
         </div>
 
         <!-- Quick Action Buttons -->
@@ -2051,7 +1959,6 @@ const PokelidsModule = {
 
     const cardsHtml = visible.map(lid => {
       const collected = this.isLidCollected(lid.id);
-      const wishlisted = this.isLidWishlisted(lid.id);
       const photosCount = this.getLidPhotos(lid.id).length;
       const dist = this.getDistanceFromUser(lid);
       const mainPokemon = lid.pokemon.slice(0, 3).map(p => p.zh).join('、') + (lid.pokemon.length > 3 ? ` 等${lid.pokemon.length}隻` : '');
@@ -2067,25 +1974,14 @@ const PokelidsModule = {
         >
           <!-- Top Badges -->
           <div class="w-full flex items-center justify-between mb-1.5">
-            <span class="px-2 py-0.5 rounded-lg bg-slate-100 dark:bg-slate-700/80 text-[10px] font-extrabold text-slate-600 dark:text-slate-300 truncate max-w-[72%]">
+            <span class="px-2 py-0.5 rounded-lg bg-slate-100 dark:bg-slate-700/80 text-[10px] font-extrabold text-slate-600 dark:text-slate-300 truncate max-w-[76%]">
               ${this.escapeHtml(lid.prefZh)}
             </span>
-            <button
-              onclick="PokelidsModule.toggleWishlist('${lid.id}', event)"
-              class="w-6 h-6 rounded-full flex items-center justify-center ${
-                collected
-                  ? 'bg-emerald-500 text-white'
-                  : wishlisted
-                    ? 'bg-amber-100 dark:bg-amber-950/70 text-amber-500'
-                    : 'text-slate-300 dark:text-slate-600 hover:text-amber-400'
-              }"
-              title="${collected ? '已收集' : wishlisted ? '移出想去' : '加入想去'}"
-            >
-              ${collected
-                ? `<i data-lucide="check" class="w-3.5 h-3.5 stroke-[3]"></i>`
-                : `<i data-lucide="star" class="w-3.5 h-3.5 ${wishlisted ? 'fill-current' : ''}"></i>`
-              }
-            </button>
+            ${collected ? `
+              <span class="w-5 h-5 rounded-full bg-emerald-500 text-white flex items-center justify-center shrink-0" title="已收集">
+                <i data-lucide="check" class="w-3 h-3 stroke-[3]"></i>
+              </span>
+            ` : `<span class="text-[10px] font-bold text-slate-300 dark:text-slate-600">#${lid.id}</span>`}
           </div>
 
           <!-- Round Manhole Cover Artwork -->
@@ -2150,10 +2046,22 @@ const PokelidsModule = {
   },
 
   // =========================================================================
-  // View 3: Collection Album (已收集井蓋圖鑑、想去清單、各縣市原地展開進度)
+  // View 3: Collection Album (已收集井蓋圖鑑、各縣市原地展開進度)
   // =========================================================================
   selectCollectionPrefFilter(prefSlug) {
     this.state.collectionPrefFilter = prefSlug;
+    this.state.collectionShowAll = false;
+    const wrap = document.getElementById('pokelids-collected-list-wrap');
+    if (wrap) {
+      wrap.innerHTML = this.renderCollectedLidsSectionHTML(this.getStats());
+      if (window.lucide) lucide.createIcons();
+    } else {
+      this.renderView();
+    }
+  },
+
+  toggleCollectionShowAll() {
+    this.state.collectionShowAll = !this.state.collectionShowAll;
     const wrap = document.getElementById('pokelids-collected-list-wrap');
     if (wrap) {
       wrap.innerHTML = this.renderCollectedLidsSectionHTML(this.getStats());
@@ -2231,6 +2139,13 @@ const PokelidsModule = {
       ? allCollected
       : allCollected.filter(item => item.lid.prefSlug === this.state.collectionPrefFilter);
 
+    const INITIAL_LIMIT = 5;
+    const hasMore = visibleItems.length > INITIAL_LIMIT;
+    const displayItems = this.state.collectionShowAll
+      ? visibleItems
+      : visibleItems.slice(0, INITIAL_LIMIT);
+    const hiddenCount = visibleItems.length - displayItems.length;
+
     const pillsHtml = collectedPrefs.length > 1 ? `
       <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
         <button
@@ -2271,7 +2186,7 @@ const PokelidsModule = {
         ${pillsHtml}
 
         <div class="space-y-2.5">
-          ${visibleItems.map(({ lid, latest, photos, checkins }) => {
+          ${displayItems.map(({ lid, latest, photos, checkins }) => {
             const pokemonText = lid.pokemon.map(p => p.zh).join(' · ');
             return `
               <div
@@ -2343,6 +2258,21 @@ const PokelidsModule = {
             `;
           }).join('')}
         </div>
+
+        ${hasMore ? `
+          <button
+            onclick="PokelidsModule.toggleCollectionShowAll()"
+            class="w-full py-2.5 px-4 rounded-2xl bg-white dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700/80 text-xs font-extrabold text-slate-700 dark:text-slate-200 shadow-sm flex items-center justify-center gap-1.5 tap-scale"
+          >
+            ${this.state.collectionShowAll ? `
+              <span>收合為最近 ${INITIAL_LIMIT} 個井蓋</span>
+              <i data-lucide="chevron-up" class="w-4 h-4"></i>
+            ` : `
+              <span>展開全部已收集井蓋（還有 ${hiddenCount} 處）</span>
+              <i data-lucide="chevron-down" class="w-4 h-4"></i>
+            `}
+          </button>
+        ` : ''}
       </div>
     `;
   },
@@ -2448,7 +2378,6 @@ const PokelidsModule = {
   renderCollectionView() {
     const stats = this.getStats();
     const pct = stats.totalLids > 0 ? ((stats.collectedCount / stats.totalLids) * 100).toFixed(1) : '0.0';
-    const wishlistLids = this.state.lids.filter(l => stats.wishlistIds.has(l.id));
 
     return `
       <div class="space-y-4">
@@ -2471,7 +2400,7 @@ const PokelidsModule = {
             <div class="h-full rounded-full bg-gradient-to-r from-amber-300 to-emerald-400 transition-all duration-500" style="width:${Math.min(100, parseFloat(pct))}%"></div>
           </div>
 
-          <div class="grid grid-cols-3 gap-2 pt-1">
+          <div class="grid grid-cols-2 gap-2.5 pt-1">
             <div class="p-2.5 rounded-2xl bg-white/10 backdrop-blur-sm text-center">
               <div class="text-base font-black">${stats.visitedPrefsCount} <span class="text-[10px] font-normal text-white/70">/ ${stats.totalPrefsCount}</span></div>
               <div class="text-[10px] text-white/80 font-semibold mt-0.5">已踩點縣市</div>
@@ -2480,53 +2409,12 @@ const PokelidsModule = {
               <div class="text-base font-black">${stats.totalPhotos}</div>
               <div class="text-[10px] text-white/80 font-semibold mt-0.5">現場實拍照</div>
             </div>
-            <div class="p-2.5 rounded-2xl bg-white/10 backdrop-blur-sm text-center">
-              <div class="text-base font-black">${stats.wishlistCount}</div>
-              <div class="text-[10px] text-white/80 font-semibold mt-0.5">想去清單</div>
-            </div>
           </div>
         </div>
 
-        <!-- Primary Section: Collected Poké Lids List -->
+        <!-- Primary Section: Collected Poké Lids List (Top 5 Recent by default) -->
         <div id="pokelids-collected-list-wrap">
           ${this.renderCollectedLidsSectionHTML(stats)}
-        </div>
-
-        <!-- Wishlist Section -->
-        <div class="space-y-2">
-          <div class="flex items-center justify-between px-1">
-            <h2 class="text-xs font-black text-slate-800 dark:text-white flex items-center gap-1.5">
-              <span>⭐ 我的想去清單</span>
-              <span class="text-[10px] font-bold text-slate-400">(${wishlistLids.length})</span>
-            </h2>
-          </div>
-
-          ${wishlistLids.length === 0 ? `
-            <div class="p-4 rounded-3xl bg-white dark:bg-slate-800/70 border border-slate-200/70 dark:border-slate-700/60 text-center text-[11px] text-slate-400">
-              在地圖或列表中點擊「⭐」即可將想去的井蓋加入行程清單
-            </div>
-          ` : `
-            <div class="space-y-2">
-              ${wishlistLids.map(lid => `
-                <div onclick="PokelidsModule.openDetail('${lid.id}')" class="p-3 rounded-2xl bg-white dark:bg-slate-800/90 border border-slate-200/80 dark:border-slate-700/70 shadow-sm flex items-center gap-3 cursor-pointer tap-scale">
-                  <img src="${this.getThumbUrl(lid)}" alt="" class="w-12 h-12 rounded-full ring-2 ring-amber-400/50 shrink-0" />
-                  <div class="flex-1 min-w-0">
-                    <div class="text-xs font-black text-slate-900 dark:text-white truncate">${this.escapeHtml(lid.prefZh)} · ${this.escapeHtml(lid.city)}</div>
-                    <div class="text-[11px] font-semibold text-rose-600 dark:text-rose-400 truncate">${this.escapeHtml(lid.pokemon.map(p => p.zh).join('、'))}</div>
-                  </div>
-                  <a
-                    href="${this.getGoogleMapsNavUrl(lid)}"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    onclick="event.stopPropagation()"
-                    class="px-3 py-2 rounded-xl bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400 text-[11px] font-extrabold shrink-0 tap-scale"
-                  >
-                    導航
-                  </a>
-                </div>
-              `).join('')}
-            </div>
-          `}
         </div>
 
         <!-- Prefecture Completion Progress (Inline Expandable Album) -->
@@ -2556,7 +2444,6 @@ const PokelidsModule = {
     }
 
     const collected = this.isLidCollected(lid.id);
-    const wishlisted = this.isLidWishlisted(lid.id);
     const checkins = this.getCheckinsForLid(lid.id);
     const dist = this.getDistanceFromUser(lid);
     const coordsStr = `${lid.lat}, ${lid.lng}`;
@@ -2591,7 +2478,7 @@ const PokelidsModule = {
               src="${this.getLargeImgUrl(lid)}"
               alt="${this.escapeHtml(lid.city)}"
               class="w-52 h-52 rounded-full object-cover ring-[6px] ${
-                collected ? 'ring-emerald-400/70' : wishlisted ? 'ring-amber-400/70' : 'ring-slate-100 dark:ring-slate-700'
+                collected ? 'ring-emerald-400/70' : 'ring-slate-100 dark:ring-slate-700'
               } shadow-xl bg-slate-100 dark:bg-slate-700"
             />
             ${collected ? `
@@ -2628,28 +2515,14 @@ const PokelidsModule = {
           </div>
         </div>
 
-        <!-- Primary Actions: Check-in Photo & Wishlist -->
-        <div class="grid grid-cols-3 gap-2">
-          <button
-            onclick="PokelidsModule.openCheckinModal('${lid.id}')"
-            class="col-span-2 py-3.5 px-4 rounded-2xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-black text-xs shadow-lg shadow-emerald-600/25 flex items-center justify-center space-x-2 tap-scale"
-          >
-            <i data-lucide="camera" class="w-4 h-4"></i>
-            <span>${collected ? '新增實拍照 / 再次打卡' : '現場實拍打卡'}</span>
-          </button>
-
-          <button
-            onclick="PokelidsModule.toggleWishlist('${lid.id}')"
-            class="py-3.5 px-3 rounded-2xl font-extrabold text-xs flex items-center justify-center space-x-1 border tap-scale transition ${
-              wishlisted
-                ? 'bg-amber-50 dark:bg-amber-950/50 border-amber-300 dark:border-amber-700 text-amber-600 dark:text-amber-400'
-                : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
-            }"
-          >
-            <i data-lucide="star" class="w-4 h-4 ${wishlisted ? 'fill-current' : ''}"></i>
-            <span>${wishlisted ? '已想去' : '想去'}</span>
-          </button>
-        </div>
+        <!-- Primary Action: Check-in Photo -->
+        <button
+          onclick="PokelidsModule.openCheckinModal('${lid.id}')"
+          class="w-full py-3.5 px-4 rounded-2xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-black text-xs shadow-lg shadow-emerald-600/25 flex items-center justify-center space-x-2 tap-scale"
+        >
+          <i data-lucide="camera" class="w-4 h-4"></i>
+          <span>${collected ? '新增實拍照 / 再次打卡' : '現場實拍打卡'}</span>
+        </button>
 
         <!-- Location & Google Maps Navigation Card -->
         <div class="p-4 rounded-3xl bg-white dark:bg-slate-800/90 border border-slate-200/80 dark:border-slate-700/80 shadow-sm space-y-3">
