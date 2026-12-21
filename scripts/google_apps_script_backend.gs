@@ -21,6 +21,8 @@ const CONFIG = {
   LARP_PHOTO_FOLDER: 'larp_photos',
   POKELIDS_DB_FILE: 'pokelids_db.json',
   POKELIDS_PHOTO_FOLDER: 'pokelids_photos',
+  POKECENTERS_DB_FILE: 'pokecenters_db.json',
+  POKECENTERS_PHOTO_FOLDER: 'pokecenters_photos',
   USERS_DB_FILE: 'users_db.json'
 };
 
@@ -57,6 +59,14 @@ function doGet(e) {
 
     if (action === 'pokelids_get_all') {
       const db = readJsonDb(CONFIG.POKELIDS_DB_FILE, { records: [] });
+      return jsonResponse({
+        ok: true,
+        records: db.records || []
+      });
+    }
+
+    if (action === 'pokecenters_get_all') {
+      const db = readJsonDb(CONFIG.POKECENTERS_DB_FILE, { records: [] });
       return jsonResponse({
         ok: true,
         records: db.records || []
@@ -322,6 +332,83 @@ function doPost(e) {
       return jsonResponse({ ok: true, records: db.records });
     }
 
+    // ---------------- Poké Centers: Upsert Check-in ----------------
+    if (action === 'pokecenters_upsert') {
+      const db = readJsonDb(CONFIG.POKECENTERS_DB_FILE, { records: [] });
+      const rec = Object.assign({}, body.record);
+      if (!rec.id) rec.id = 'pc-' + (rec.center_id || '0') + '-' + Date.now();
+      if (!rec.created_at) rec.created_at = new Date().toISOString();
+
+      if (Array.isArray(rec.photos) && rec.photos.length > 0) {
+        rec.photos = rec.photos.map(function(p, idx) {
+          return saveDataUrlToDriveIfNeeded(p, dirs.pokecentersPhotos, 'center_' + rec.center_id + '_' + rec.id + '_' + idx);
+        });
+      } else {
+        rec.photos = [];
+      }
+
+      let found = false;
+      db.records = (db.records || []).map(function(item) {
+        if (String(item.id) === String(rec.id)) {
+          found = true;
+          return Object.assign({}, item, rec);
+        }
+        return item;
+      });
+      if (!found) {
+        db.records.unshift(rec);
+      }
+
+      writeJsonDb(CONFIG.POKECENTERS_DB_FILE, db);
+      return jsonResponse({ ok: true, record: rec });
+    }
+
+    // ---------------- Poké Centers: Delete Record ----------------
+    if (action === 'pokecenters_delete') {
+      const db = readJsonDb(CONFIG.POKECENTERS_DB_FILE, { records: [] });
+      const targetId = String(body.id || '');
+
+      const removed = (db.records || []).find(function(item) { return String(item.id) === targetId; });
+      db.records = (db.records || []).filter(function(item) { return String(item.id) !== targetId; });
+      writeJsonDb(CONFIG.POKECENTERS_DB_FILE, db);
+
+      if (removed && Array.isArray(removed.photos)) {
+        removed.photos.forEach(function(p) { trashDriveUrlIfOwned(p, dirs.pokecentersPhotos); });
+      }
+
+      return jsonResponse({ ok: true });
+    }
+
+    // ---------------- Poké Centers: Bulk Upsert (Offline Queue Sync) ----------------
+    if (action === 'pokecenters_bulk_upsert') {
+      const db = readJsonDb(CONFIG.POKECENTERS_DB_FILE, { records: [] });
+      const mapById = {};
+      (db.records || []).forEach(function(item) { mapById[String(item.id)] = item; });
+
+      (body.records || []).forEach(function(rawRec) {
+        if (!rawRec || !rawRec.id) return;
+        const rec = Object.assign({}, rawRec);
+        if (!rec.created_at) rec.created_at = new Date().toISOString();
+        if (Array.isArray(rec.photos) && rec.photos.length > 0) {
+          rec.photos = rec.photos.map(function(p, idx) {
+            return saveDataUrlToDriveIfNeeded(p, dirs.pokecentersPhotos, 'center_' + rec.center_id + '_' + rec.id + '_' + idx);
+          });
+        } else {
+          rec.photos = [];
+        }
+        mapById[String(rec.id)] = rec;
+      });
+
+      const merged = Object.keys(mapById).map(function(k) { return mapById[k]; });
+      merged.sort(function(a, b) {
+        return String(b.created_at || '').localeCompare(String(a.created_at || ''));
+      });
+      db.records = merged;
+      writeJsonDb(CONFIG.POKECENTERS_DB_FILE, db);
+
+      return jsonResponse({ ok: true, records: db.records });
+    }
+
     // ---------------- Users: Upsert Google Signed-in Member ----------------
     if (action === 'users_upsert') {
       const rawUser = body.user || {};
@@ -390,7 +477,8 @@ function ensureDriveStructure() {
   const root = rootIter.hasNext() ? rootIter.next() : driveRoot.createFolder(CONFIG.ROOT_FOLDER_NAME);
   const larpPhotos = getOrCreateFolder(root, CONFIG.LARP_PHOTO_FOLDER);
   const pokelidsPhotos = getOrCreateFolder(root, CONFIG.POKELIDS_PHOTO_FOLDER);
-  return { root: root, larpPhotos: larpPhotos, pokelidsPhotos: pokelidsPhotos };
+  const pokecentersPhotos = getOrCreateFolder(root, CONFIG.POKECENTERS_PHOTO_FOLDER);
+  return { root: root, larpPhotos: larpPhotos, pokelidsPhotos: pokelidsPhotos, pokecentersPhotos: pokecentersPhotos };
 }
 
 function readJsonDb(fileName, defaultObj) {

@@ -66,6 +66,19 @@ const DashboardModule = {
       shadow: 'shadow-amber-500/25',
       badgeClass: 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 border border-emerald-200/50 dark:border-emerald-900/30',
       action: () => App.switchTab('pokelids')
+    },
+    {
+      id: 'pokecenters',
+      name: '寶可夢中心',
+      category: '生活紀錄',
+      emoji: '🏥',
+      image: 'icons/pokecenter_icon.svg',
+      imageSquare: true,
+      desc: '全世界 29 處官方門市 · 導航與實拍打卡',
+      gradient: 'from-rose-500 via-red-500 to-rose-600',
+      shadow: 'shadow-rose-500/25',
+      badgeClass: 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 border border-emerald-200/50 dark:border-emerald-900/30',
+      action: () => App.switchTab('pokecenters')
     }
   ],
 
@@ -211,8 +224,8 @@ const DashboardModule = {
       >
         <div class="flex items-center space-x-3.5">
           ${feat.image ? `
-            <div class="h-12 w-12 rounded-2xl bg-slate-100 dark:bg-slate-700/80 p-0.5 flex items-center justify-center shadow-md ${feat.shadow} overflow-hidden shrink-0">
-              <img src="${feat.image}" alt="${feat.name}" class="w-full h-full rounded-full object-cover" />
+            <div class="h-12 w-12 rounded-2xl ${feat.imageSquare ? '' : 'bg-slate-100 dark:bg-slate-700/80 p-0.5'} flex items-center justify-center shadow-md ${feat.shadow} overflow-hidden shrink-0">
+              <img src="${feat.image}" alt="${feat.name}" class="w-full h-full ${feat.imageSquare ? 'rounded-2xl' : 'rounded-full'} object-cover" />
             </div>
           ` : `
             <div class="h-12 w-12 rounded-2xl bg-gradient-to-tr ${feat.gradient} text-white flex items-center justify-center text-2xl shadow-md ${feat.shadow} shrink-0">

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'my-app-v66';
+const CACHE_NAME = 'my-app-v67';
 const ASSETS_TO_CACHE = [
   './',
   './index.html',
@@ -16,11 +16,14 @@ const ASSETS_TO_CACHE = [
   './js/modules/larp.js',
   './js/modules/pokelids.js',
   './js/data/pokelids-data.json',
+  './js/modules/pokecenters.js',
+  './js/data/pokecenters-data.json',
   './js/modules/settings.js',
   './icons/icon-192.png',
   './icons/icon-512.png',
   './icons/apple-touch-icon.png',
   './icons/pikachu_lid.png',
+  './icons/pokecenter_icon.svg',
   './icons/roles/card_icon.svg',
   './icons/roles/card_back.svg',
   './icons/roles/werewolf.svg',

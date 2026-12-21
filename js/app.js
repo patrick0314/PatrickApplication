@@ -52,6 +52,13 @@ const App = {
       init: () => PokelidsModule.init()
     },
     {
+      id: 'pokecenters',
+      name: '寶可夢中心',
+      icon: 'store',
+      render: () => PokecentersModule.render(),
+      init: () => PokecentersModule.init()
+    },
+    {
       id: 'settings',
       name: '設定',
       icon: 'settings',
@@ -136,6 +143,9 @@ const App = {
       } else if (targetModule.id === 'pokelids' && route.scriptId && window.PokelidsModule) {
         PokelidsModule.state.currentView = 'detail';
         PokelidsModule.state.selectedLidId = route.scriptId;
+      } else if (targetModule.id === 'pokecenters' && route.scriptId && window.PokecentersModule) {
+        PokecentersModule.state.currentView = 'detail';
+        PokecentersModule.state.selectedCenterId = route.scriptId;
       }
     }
   },
@@ -145,6 +155,7 @@ const App = {
     const targetTab = (route && route.tab && this.modules.some(m => m.id === route.tab)) ? route.tab : 'dashboard';
     const targetScriptId = (targetTab === 'larp' && route) ? route.scriptId : null;
     const targetLidId = (targetTab === 'pokelids' && route) ? route.scriptId : null;
+    const targetCenterId = (targetTab === 'pokecenters' && route) ? route.scriptId : null;
 
     let needsRender = false;
 
@@ -178,6 +189,21 @@ const App = {
       } else {
         if (PokelidsModule.state.currentView === 'detail') {
           PokelidsModule.state.currentView = PokelidsModule.state.activeSubTab || 'map';
+          needsRender = true;
+        }
+      }
+    }
+
+    if (targetTab === 'pokecenters' && window.PokecentersModule) {
+      if (targetCenterId) {
+        if (PokecentersModule.state.currentView !== 'detail' || PokecentersModule.state.selectedCenterId !== targetCenterId) {
+          PokecentersModule.state.currentView = 'detail';
+          PokecentersModule.state.selectedCenterId = targetCenterId;
+          needsRender = true;
+        }
+      } else {
+        if (PokecentersModule.state.currentView === 'detail') {
+          PokecentersModule.state.currentView = PokecentersModule.state.activeSubTab || 'map';
           needsRender = true;
         }
       }
