@@ -9,102 +9,45 @@ const LarpModule = {
   icon: 'book-open',
 
   STORAGE_KEY: 'larp_scripts_v1',
-  ADMIN_KEY: 'larp_is_admin',
-  ADMIN_PASS_KEY: 'larp_admin_passcode',
 
-  // Cloud backend now uses Google Apps Script + Google Drive via window.CloudStorage
+  // Authorized Google Account Admin IDs (Patrick)
+  ADMIN_GOOGLE_IDS: ['101951112464223818728'],
 
-  // Permission checks (特定權限驗證)
+  // Cloud backend uses Google Apps Script + Google Drive via window.CloudStorage
+
+  // Permission checks (Strictly bound to authorized Google account — no passcode)
   isAdmin() {
-    return StorageManager.get(this.ADMIN_KEY, false) === true;
+    if (!window.AuthManager || !AuthManager.isGoogleLoggedIn()) return false;
+    const u = AuthManager.getUser();
+    return !!(u && this.ADMIN_GOOGLE_IDS.includes(String(u.googleId)));
   },
 
-  getAdminPasscode() {
-    return StorageManager.get(this.ADMIN_PASS_KEY, '1314');
+  isReviewOwner(rev) {
+    if (!rev || !rev.userGoogleId) return false;
+    if (!window.AuthManager || !AuthManager.isGoogleLoggedIn()) return false;
+    const u = AuthManager.getUser();
+    return !!(u && String(u.googleId) === String(rev.userGoogleId));
   },
 
-  setAdminStatus(status) {
-    StorageManager.set(this.ADMIN_KEY, !!status);
-  },
-
-  async verifyAdminOrPrompt(onSuccess) {
-    if (this.isAdmin()) {
-      if (onSuccess) onSuccess();
-      return true;
-    }
-
-    const input = await App.prompt({
-      title: '🔒 管理員權限驗證',
-      placeholder: '請輸入管理員解鎖金鑰',
-      confirmText: '解鎖驗證',
-      cancelText: '取消'
-    });
-
-    if (!input) return false;
-
-    if (input.trim() === this.getAdminPasscode()) {
-      this.setAdminStatus(true);
-      App.showToast('👑 管理員權限已解鎖！', 'success');
-      this.renderView();
-      if (onSuccess) onSuccess();
-      return true;
-    } else {
-      App.showToast('密碼錯誤，權限不足', 'error');
-      return false;
-    }
-  },
-
-  toggleAdminLock() {
-    if (this.isAdmin()) {
-      App.confirm({
-        title: '👑 管理員權限設定',
-        message: '您可以選擇鎖定權限切換回訪客模式，或自訂變更管理密碼。',
-        confirmText: '鎖定權限',
-        cancelText: '修改密碼',
-        isDestructive: false,
-        onConfirm: () => {
-          this.setAdminStatus(false);
-          this.renderView();
-          App.showToast('已鎖定管理權限', 'info');
-        },
-        onCancel: async () => {
-          const newPass = await App.prompt({
-            title: '🔑 設定新的管理密碼',
-            placeholder: '請輸入至少 4 碼新密碼',
-            confirmText: '儲存密碼',
-            cancelText: '取消'
-          });
-          if (newPass && newPass.trim().length >= 4) {
-            StorageManager.set(this.ADMIN_PASS_KEY, newPass.trim());
-            App.showToast('✅ 管理密碼已成功更新！', 'success');
-          } else if (newPass) {
-            App.showToast('密碼長度至少需 4 碼', 'warning');
-          }
-        }
-      });
-    } else {
-      this.verifyAdminOrPrompt();
-    }
+  hasCurrentUserPlayed(script) {
+    if (!script || !Array.isArray(script.reviews) || script.reviews.length === 0) return false;
+    return script.reviews.some(r => this.isReviewOwner(r));
   },
 
   handleClickCreateScript() {
-    if (this.isAdmin()) {
-      this.switchView('create');
-    } else {
-      this.verifyAdminOrPrompt(() => {
-        this.switchView('create');
-      });
+    if (!this.isAdmin()) {
+      App.showToast('權限不足，僅限管理員新增劇本', 'error');
+      return;
     }
+    this.switchView('create');
   },
 
   editScript(scriptId) {
-    if (this.isAdmin()) {
-      this.switchView('edit', scriptId);
-    } else {
-      this.verifyAdminOrPrompt(() => {
-        this.switchView('edit', scriptId);
-      });
+    if (!this.isAdmin()) {
+      App.showToast('權限不足，僅限管理員編輯劇本', 'error');
+      return;
     }
+    this.switchView('edit', scriptId);
   },
 
   AVAILABLE_TYPES: ['硬核', '情感', '還原', '歡樂', '陣營', '恐怖', '機制', '微恐', '立意', '沉浸'],
@@ -140,6 +83,11 @@ const LarpModule = {
     this.loadScripts();
     this.checkUrlRoute();
     this.syncWithCloud();
+    window.addEventListener('myapp:auth-updated', () => {
+      if (window.App && App.activeTab === 'larp') {
+        this.renderView();
+      }
+    });
   },
 
   checkUrlRoute() {
@@ -368,6 +316,8 @@ const LarpModule = {
     return {
       id: row.id,
       userName: row.user_name || '遊玩玩家',
+      userGoogleId: row.user_google_id || '',
+      userAvatar: row.user_avatar || '',
       playedDate: row.played_date || '',
       character: row.character || '',
       rating: ratingOverall,
@@ -397,12 +347,15 @@ const LarpModule = {
       id: review.id,
       script_id: scriptId,
       user_name: review.userName || '遊玩玩家',
+      user_google_id: review.userGoogleId || '',
+      user_avatar: review.userAvatar || '',
       played_date: playedDate,
       character: review.character || '',
       rating: parseFloat(ratingOverall),
       content: finalContent,
       photos: Array.isArray(review.photos) ? review.photos : [],
-      is_spoiler: !!review.isSpoiler
+      is_spoiler: !!review.isSpoiler,
+      created_at: review.createdAt || new Date().toISOString()
     };
   },
 
@@ -643,32 +596,16 @@ const LarpModule = {
               <span>${this.state.syncStatus === 'syncing' ? '同步中' : (this.state.syncStatus === 'error' ? '離線' : '雲端連線')}</span>
             </button>
 
-            <!-- Admin Permission Status Button -->
-            <button 
-              onclick="LarpModule.toggleAdminLock()" 
-              class="tap-scale px-2.5 py-1 rounded-xl text-[10px] font-bold flex items-center space-x-1 transition ${
-                this.isAdmin() 
-                  ? 'bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 border border-amber-300/60 dark:border-amber-900/40' 
-                  : 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400'
-              }"
-              title="${this.isAdmin() ? '已具備管理員權限 (點擊可鎖定)' : '點擊解鎖管理員權限'}"
-            >
-              <i data-lucide="${this.isAdmin() ? 'crown' : 'lock'}" class="w-3 h-3 ${this.isAdmin() ? 'text-amber-500' : ''}"></i>
-              <span>${this.isAdmin() ? '版主已解鎖' : '管理權限'}</span>
-            </button>
-
-            <!-- Create Script Button (Protected by permission) -->
-            <button 
-              onclick="LarpModule.handleClickCreateScript()" 
-              class="tap-scale px-3 py-1.5 rounded-full ${
-                this.isAdmin()
-                  ? 'bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white shadow-md shadow-emerald-600/20'
-                  : 'bg-slate-200 dark:bg-slate-800 text-slate-500 dark:text-slate-400 border border-slate-300/50 dark:border-slate-700/50'
-              } font-bold text-xs flex items-center space-x-1"
-            >
-              <i data-lucide="${this.isAdmin() ? 'plus' : 'lock'}" class="w-3.5 h-3.5 stroke-[2.5]"></i>
-              <span>新增劇本</span>
-            </button>
+            <!-- Create Script Button (Visible ONLY to authorized admin Patrick) -->
+            ${this.isAdmin() ? `
+              <button 
+                onclick="LarpModule.handleClickCreateScript()" 
+                class="tap-scale px-3 py-1.5 rounded-full bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white shadow-md shadow-emerald-600/20 font-bold text-xs flex items-center space-x-1"
+              >
+                <i data-lucide="plus" class="w-3.5 h-3.5 stroke-[2.5]"></i>
+                <span>新增劇本</span>
+              </button>
+            ` : ''}
           </div>
         </div>
 
@@ -680,15 +617,20 @@ const LarpModule = {
               <span>LARP Records · 劇本殺探案紀錄</span>
             </div>
 
-            <div class="pt-2 flex items-center space-x-4 text-[11px] font-bold text-emerald-300/90">
+            <div class="pt-2 flex items-center flex-wrap gap-x-3 gap-y-1 text-[11px] font-bold text-emerald-300/90">
               <span class="flex items-center space-x-1">
                 <i data-lucide="book-marked" class="w-3.5 h-3.5"></i>
-                <span>已收錄 ${totalCount} 本劇本</span>
+                <span>已收錄 ${totalCount} 本</span>
+              </span>
+              <span>·</span>
+              <span class="flex items-center space-x-1 text-amber-300">
+                <i data-lucide="check-circle-2" class="w-3.5 h-3.5"></i>
+                <span>我玩過 ${this.state.scripts.filter(s => this.hasCurrentUserPlayed(s)).length} 本</span>
               </span>
               <span>·</span>
               <span class="flex items-center space-x-1">
                 <i data-lucide="message-square" class="w-3.5 h-3.5"></i>
-                <span>${totalReviews} 則好友心得</span>
+                <span>${totalReviews} 則心得</span>
               </span>
             </div>
           </div>
@@ -761,13 +703,15 @@ const LarpModule = {
             }).join('')}
           </div>
 
-          <!-- Play Status Filters (遊玩狀態) -->
+          <!-- Play Status Filters (遊玩狀態：支援個人已玩/未玩篩選) -->
           <div class="flex items-center space-x-1.5 overflow-x-auto no-scrollbar py-0.5">
             <span class="text-[10px] font-bold text-slate-400 uppercase tracking-wider shrink-0 mr-1">狀態:</span>
             ${[
               { id: 'all', label: '全部狀態' },
-              { id: 'played', label: '已遊玩' },
-              { id: 'unplayed', label: '未遊玩' }
+              { id: 'my_played', label: '✅ 我已玩過' },
+              { id: 'my_unplayed', label: '🎯 我還沒玩' },
+              { id: 'played', label: '有人玩過' },
+              { id: 'unplayed', label: '全團未玩' }
             ].map(st => `
               <button 
                 onclick="LarpModule.setFilterStatus('${st.id}')"
@@ -848,6 +792,7 @@ const LarpModule = {
     const avgRating = this.calcAverageRating(script);
     const reviewsCount = script.reviews?.length || 0;
     const played = this.isPlayed(script);
+    const myPlayed = this.hasCurrentUserPlayed(script);
     const latestPlayedDate = this.getLatestPlayedDate(script);
 
     return `
@@ -858,11 +803,18 @@ const LarpModule = {
         <!-- Poster Thumbnail -->
         <div class="w-20 h-28 rounded-2xl overflow-hidden shrink-0 shadow-md border border-slate-200/50 dark:border-slate-700/50 relative bg-slate-900">
           <img src="${script.cover}" alt="${script.title}" class="w-full h-full object-cover">
-          ${played ? `
-            <!-- Top-left diagonal corner ribbon: 已玩過 (Matching Screenshot 1) -->
+          ${myPlayed ? `
+            <!-- Top-left diagonal corner ribbon: 我玩過 -->
+            <div class="absolute top-0 left-0 w-14 h-14 overflow-hidden pointer-events-none z-10 rounded-tl-2xl">
+              <div class="absolute top-[8px] left-[-24px] w-[72px] -rotate-45 bg-gradient-to-r from-emerald-500 to-teal-500 text-white font-black text-[9px] text-center py-0.5 shadow-md tracking-wider">
+                我玩過
+              </div>
+            </div>
+          ` : played ? `
+            <!-- Top-left diagonal corner ribbon: 友玩過 -->
             <div class="absolute top-0 left-0 w-14 h-14 overflow-hidden pointer-events-none z-10 rounded-tl-2xl">
               <div class="absolute top-[8px] left-[-24px] w-[72px] -rotate-45 bg-gradient-to-r from-amber-500 to-orange-500 text-white font-black text-[9px] text-center py-0.5 shadow-md tracking-wider">
-                已玩過
+                友玩過
               </div>
             </div>
           ` : ''}
@@ -903,9 +855,13 @@ const LarpModule = {
 
             <!-- Tags -->
             <div class="flex items-center space-x-1.5 mt-1.5 flex-wrap gap-y-1">
-              ${played ? `
+              ${myPlayed ? `
+                <span class="px-2 py-0.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-400 border border-emerald-300/60 dark:border-emerald-800/60 text-[10px] font-black">
+                  ✅ 我已玩過
+                </span>
+              ` : played ? `
                 <span class="px-2 py-0.5 rounded-lg bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-400 border border-amber-200/60 dark:border-amber-900/40 text-[10px] font-black">
-                  已遊玩
+                  友已玩 · 我未玩
                 </span>
               ` : `
                 <span class="px-2 py-0.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 border border-slate-200 dark:border-slate-700 text-[10px] font-bold">
@@ -1217,28 +1173,35 @@ const LarpModule = {
     const logicNum = Number(logicRating).toFixed(1);
     const storyNum = Number(storyRating).toFixed(1);
 
+    const canEdit = this.isReviewOwner(rev);
+    const canDelete = canEdit || this.isAdmin();
+
     return `
       <div class="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-900/60 border border-slate-100 dark:border-slate-800 space-y-2">
         <!-- Reviewer Header -->
-        <div class="flex items-center justify-between">
-          <div class="flex items-center space-x-2">
-            <div class="w-7 h-7 rounded-lg bg-indigo-600 text-white flex items-center justify-center font-bold text-xs shadow-sm">
-              ${(rev.userName || 'P').charAt(0).toUpperCase()}
-            </div>
-            <div>
-              <div class="flex items-center space-x-1.5">
-                <span class="text-xs font-bold text-slate-900 dark:text-white">${rev.userName}</span>
+        <div class="flex items-center justify-between gap-2">
+          <div class="flex items-center space-x-2.5 min-w-0">
+            ${rev.userAvatar ? `
+              <img src="${this.escapeHtml(rev.userAvatar)}" alt="" referrerpolicy="no-referrer" class="w-8 h-8 rounded-full object-cover ring-2 ring-emerald-500/40 shadow-sm shrink-0" />
+            ` : `
+              <div class="w-8 h-8 rounded-full bg-indigo-600 text-white flex items-center justify-center font-bold text-xs shadow-sm shrink-0">
+                ${this.escapeHtml((rev.userName || 'P').charAt(0).toUpperCase())}
+              </div>
+            `}
+            <div class="min-w-0">
+              <div class="flex items-center space-x-1.5 flex-wrap">
+                <span class="text-xs font-bold text-slate-900 dark:text-white truncate">${this.escapeHtml(rev.userName)}</span>
                 ${rev.character ? `
                   <span class="text-[9px] bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300 px-1.5 py-0.2 rounded font-medium">
-                    飾演 ${rev.character}
+                    飾演 ${this.escapeHtml(rev.character)}
                   </span>
                 ` : ''}
               </div>
-              <span class="text-[10px] text-slate-400">${rev.playedDate || '近期遊玩'}</span>
+              <span class="text-[10px] text-slate-400">${this.escapeHtml(rev.playedDate || '近期遊玩')}</span>
             </div>
           </div>
 
-          <div class="flex items-center space-x-1.5 shrink-0">
+          <div class="flex items-center space-x-1 shrink-0">
             <!-- Stars & Score -->
             <div class="text-right">
               <div class="flex items-center justify-end space-x-1 text-xs text-amber-500 font-black tracking-tight" title="總和體驗：${overallNum} 顆星">
@@ -1254,12 +1217,23 @@ const LarpModule = {
               </div>
             </div>
 
-            <!-- Admin Delete Review Button (Visible ONLY to Admins) -->
-            ${this.isAdmin() ? `
+            <!-- Owner Edit Review Button -->
+            ${canEdit ? `
+              <button 
+                onclick="event.stopPropagation(); LarpModule.openEditReviewModal('${rev.id}')"
+                class="tap-scale p-1 rounded-lg text-slate-400 hover:text-indigo-500 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 transition"
+                title="編輯我的心得"
+              >
+                <i data-lucide="edit-3" class="w-3.5 h-3.5"></i>
+              </button>
+            ` : ''}
+
+            <!-- Owner or Admin Delete Review Button -->
+            ${canDelete ? `
               <button 
                 onclick="event.stopPropagation(); LarpModule.deleteReview('${rev.id}')"
                 class="tap-scale p-1 rounded-lg text-slate-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-950/40 transition"
-                title="管理員：移除此心得"
+                title="${canEdit ? '移除我的心得' : '管理員：移除此心得'}"
               >
                 <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
               </button>
@@ -1302,13 +1276,14 @@ const LarpModule = {
     `;
   },
 
-  // Modal: Add Friend's Review (心得評價填寫表單)
-  // Modal: Add Friend's Review (心得評價填寫表單)
+  // Modal: Add or Edit Review (心得評價填寫表單)
   renderAddReviewModal(script) {
-    const settings = StorageManager.get('settings', { userName: '遊玩玩家' });
-    const defaultName = settings.userName || '遊玩玩家';
+    const defaultName = window.AuthManager
+      ? AuthManager.getDisplayName()
+      : (StorageManager.get('settings', { userName: '遊玩玩家' }).userName || '遊玩玩家');
     const todayStr = new Date().toISOString().split('T')[0];
     const draft = this._reviewDraft;
+    const isEditing = !!this._editingReviewId;
 
     const initialOverall = this._tempRatings?.overall !== undefined 
       ? this._tempRatings.overall 
@@ -1336,7 +1311,7 @@ const LarpModule = {
           <!-- Modal Header -->
           <div class="flex items-center justify-between pb-2 border-b border-slate-100 dark:border-slate-800 shrink-0">
             <div>
-              <h3 class="text-sm font-black text-slate-900 dark:text-white">新增遊玩心得</h3>
+              <h3 class="text-sm font-black text-slate-900 dark:text-white">${isEditing ? '編輯我的遊玩心得' : '新增遊玩心得'}</h3>
               <p class="text-[10px] text-slate-400">劇本：《${script.title}》</p>
             </div>
             <button type="button" onclick="LarpModule.closeAddReviewModal()" class="p-1 rounded-full text-slate-400 hover:text-slate-600 tap-scale">
@@ -1481,8 +1456,8 @@ const LarpModule = {
               onclick="LarpModule.submitReview('${script.id}')"
               class="tap-scale w-full py-3.5 rounded-2xl bg-gradient-to-r from-emerald-600 to-teal-600 text-white font-black text-sm shadow-xl shadow-emerald-600/30 flex items-center justify-center space-x-1.5 transition"
             >
-              <i data-lucide="send" class="w-4 h-4"></i>
-              <span>發布遊玩心得</span>
+              <i data-lucide="${isEditing ? 'check' : 'send'}" class="w-4 h-4"></i>
+              <span>${isEditing ? '儲存心得修改' : '發布遊玩心得'}</span>
             </button>
           </div>
         </div>
@@ -1703,7 +1678,7 @@ const LarpModule = {
       return `
         <div class="text-center py-12 space-y-3">
           <p class="text-xs text-rose-500 font-bold">權限不足：僅限管理員編輯劇本</p>
-          <button onclick="LarpModule.verifyAdminOrPrompt(() => LarpModule.renderView())" class="text-xs font-bold text-indigo-500 underline">點擊輸入管理金鑰</button>
+          <button onclick="LarpModule.switchView('list')" class="text-xs font-bold text-emerald-500 underline">返回列表</button>
         </div>
       `;
     }
@@ -2022,7 +1997,13 @@ const LarpModule = {
           if (!hasMatch) return false;
         }
 
-        // Play status filter
+        // Play status filter (supports personal my_played / my_unplayed + group played / unplayed)
+        if (this.state.filterStatus === 'my_played' && !this.hasCurrentUserPlayed(s)) {
+          return false;
+        }
+        if (this.state.filterStatus === 'my_unplayed' && this.hasCurrentUserPlayed(s)) {
+          return false;
+        }
         if (this.state.filterStatus === 'played' && !this.isPlayed(s)) {
           return false;
         }
@@ -2181,6 +2162,7 @@ const LarpModule = {
   },
 
   openAddReviewModal() {
+    this._editingReviewId = null;
     this.state.showAddReviewModal = true;
     this.state.tempReviewPhotos = [];
     const draft = this._reviewDraft;
@@ -2203,9 +2185,45 @@ const LarpModule = {
     this.renderView();
   },
 
+  openEditReviewModal(reviewId) {
+    const script = this.state.scripts.find(s => s.id === this.state.selectedScriptId);
+    if (!script || !Array.isArray(script.reviews)) return;
+    const rev = script.reviews.find(r => r.id === reviewId);
+    if (!rev) return;
+
+    if (!this.isReviewOwner(rev)) {
+      App.showToast('僅限原作者編輯自己的心得', 'error');
+      return;
+    }
+
+    this._editingReviewId = rev.id;
+    this.state.showAddReviewModal = true;
+    this.state.tempReviewPhotos = Array.isArray(rev.photos) ? [...rev.photos] : [];
+
+    const overall = Number(rev.ratingOverall !== undefined ? rev.ratingOverall : (rev.rating || 5.0));
+    const logic = Number(rev.ratingLogic !== undefined ? rev.ratingLogic : overall);
+    const story = Number(rev.ratingStory !== undefined ? rev.ratingStory : overall);
+
+    this._reviewDraft = {
+      name: rev.userName,
+      date: rev.playedDate,
+      character: rev.character || '',
+      content: rev.content || '',
+      isSpoiler: !!rev.isSpoiler,
+      ratingLogic: logic,
+      ratingStory: story,
+      ratingOverall: overall
+    };
+    this._tempRatings = { logic, story, overall };
+
+    document.querySelector('.bottom-nav')?.classList.add('translate-y-full', 'pointer-events-none');
+    this.renderView();
+  },
+
   closeAddReviewModal() {
     this.state.showAddReviewModal = false;
     this.state.tempReviewPhotos = [];
+    this._editingReviewId = null;
     this._reviewDraft = null;
     this._tempRatings = null;
     document.querySelector('.bottom-nav')?.classList.remove('translate-y-full', 'pointer-events-none');
@@ -2299,7 +2317,18 @@ const LarpModule = {
     const script = this.state.scripts.find(s => s.id === scriptId);
     if (!script) return;
 
-    const name = (document.getElementById('rev-input-name')?.value || '').trim() || '遊玩玩家';
+    const editingId = this._editingReviewId || null;
+    const existingRev = (editingId && Array.isArray(script.reviews))
+      ? script.reviews.find(r => r.id === editingId)
+      : null;
+
+    if (editingId && existingRev && !this.isReviewOwner(existingRev)) {
+      App.showToast('僅限原作者編輯自己的心得', 'error');
+      return;
+    }
+
+    const name = (document.getElementById('rev-input-name')?.value || '').trim()
+      || (window.AuthManager ? AuthManager.getDisplayName() : '遊玩玩家');
     const date = document.getElementById('rev-input-date')?.value || new Date().toISOString().split('T')[0];
     const character = (document.getElementById('rev-input-character')?.value || '').trim();
     const content = (document.getElementById('rev-input-content')?.value || '').trim();
@@ -2314,9 +2343,12 @@ const LarpModule = {
       return;
     }
 
+    const gUser = (window.AuthManager && AuthManager.isGoogleLoggedIn()) ? AuthManager.getUser() : null;
     const newReview = {
-      id: 'rev-' + Date.now(),
+      id: editingId || ('rev-' + Date.now()),
       userName: name,
+      userGoogleId: existingRev ? (existingRev.userGoogleId || '') : (gUser ? gUser.googleId : ''),
+      userAvatar: existingRev ? (existingRev.userAvatar || (gUser ? gUser.avatar : '')) : (gUser ? (gUser.avatar || '') : ''),
       playedDate: date,
       character: character,
       rating: ratingOverall,
@@ -2326,14 +2358,14 @@ const LarpModule = {
       content: content,
       photos: [...this.state.tempReviewPhotos],
       isSpoiler: isSpoiler,
-      createdAt: new Date().toISOString()
+      createdAt: existingRev ? existingRev.createdAt : new Date().toISOString()
     };
 
     try {
       this.closeAddReviewModal();
       let savedReviewRow = null;
       await App.showProgressBar({
-        title: '正在發布遊玩心得...',
+        title: editingId ? '正在更新遊玩心得...' : '正在發布遊玩心得...',
         subtitle: `正在將您在《${script.title}》的心得與照片同步至 Google Drive`,
         durationMs: 1800,
         task: async () => {
@@ -2348,11 +2380,17 @@ const LarpModule = {
         newReview.photos = savedReviewRow.photos;
       }
       if (!script.reviews) script.reviews = [];
-      script.reviews.unshift(newReview);
+      if (editingId) {
+        const idx = script.reviews.findIndex(r => r.id === editingId);
+        if (idx >= 0) script.reviews[idx] = newReview;
+        else script.reviews.unshift(newReview);
+      } else {
+        script.reviews.unshift(newReview);
+      }
       this.saveScripts();
       this.state.syncStatus = 'synced';
       this.renderView();
-      App.showToast('🎉 心得已成功同步至 Google Drive！', 'success');
+      App.showToast(editingId ? '✅ 心得修改已同步至 Google Drive！' : '🎉 心得已成功同步至 Google Drive！', 'success');
       if ('vibrate' in navigator) navigator.vibrate(30);
     } catch (err) {
       console.error('[LARP Sync] Failed to sync review to Google Drive:', err);
@@ -2366,8 +2404,15 @@ const LarpModule = {
         ratingStory,
         ratingOverall
       };
-      this.openAddReviewModal();
-      App.showToast('發布失敗：' + (err.message || '雲端連線異常，請稍後再試'), 'error');
+      if (editingId) {
+        this._editingReviewId = editingId;
+        this.state.showAddReviewModal = true;
+        this.state.tempReviewPhotos = [...newReview.photos];
+        this.renderView();
+      } else {
+        this.openAddReviewModal();
+      }
+      App.showToast((editingId ? '更新失敗：' : '發布失敗：') + (err.message || '雲端連線異常，請稍後再試'), 'error');
     }
   },
 
@@ -2756,16 +2801,18 @@ const LarpModule = {
   },
 
   deleteReview(reviewId) {
-    if (!this.isAdmin()) {
-      App.showToast('權限不足，僅限管理員移除心得', 'error');
-      return;
-    }
-
     const script = this.state.scripts.find(s => s.id === this.state.selectedScriptId);
     if (!script || !script.reviews) return;
 
     const targetReview = script.reviews.find(r => r.id === reviewId);
-    const reviewerName = targetReview ? targetReview.userName : '此玩家';
+    if (!targetReview) return;
+
+    if (!this.isReviewOwner(targetReview) && !this.isAdmin()) {
+      App.showToast('權限不足，僅限原作者或管理員移除心得', 'error');
+      return;
+    }
+
+    const reviewerName = targetReview.userName || '此玩家';
 
     App.confirm({
       title: '確定要移除這筆心得嗎？',
