@@ -23,8 +23,54 @@ const CONFIG = {
   POKELIDS_PHOTO_FOLDER: 'pokelids_photos',
   POKECENTERS_DB_FILE: 'pokecenters_db.json',
   POKECENTERS_PHOTO_FOLDER: 'pokecenters_photos',
-  USERS_DB_FILE: 'users_db.json'
+  USERS_DB_FILE: 'users_db.json',
+  WHITELIST_DB_FILE: 'whitelist_db.json',
+  ADMIN_GOOGLE_IDS: ['101951112464223818728']
 };
+
+function getDefaultWhitelist() {
+  return {
+    features: {
+      werewolf: { mode: 'public', allowedGoogleIds: [] },
+      codenames: { mode: 'public', allowedGoogleIds: [] },
+      arthur: { mode: 'public', allowedGoogleIds: [] },
+      larp: { mode: 'whitelist', allowedGoogleIds: [] },
+      pokelids: { mode: 'whitelist', allowedGoogleIds: [] },
+      pokecenters: { mode: 'whitelist', allowedGoogleIds: [] }
+    },
+    updatedAt: ''
+  };
+}
+
+function normalizeWhitelistDb(raw) {
+  const defaults = getDefaultWhitelist();
+  const srcFeatures = (raw && raw.features && typeof raw.features === 'object') ? raw.features : {};
+  const merged = {};
+  const allKeys = {};
+  Object.keys(defaults.features).forEach(function(k) { allKeys[k] = true; });
+  Object.keys(srcFeatures).forEach(function(k) { allKeys[k] = true; });
+
+  Object.keys(allKeys).forEach(function(key) {
+    const def = defaults.features[key] || { mode: 'whitelist', allowedGoogleIds: [] };
+    const src = srcFeatures[key] || {};
+    const mode = (src.mode === 'public' || src.mode === 'whitelist') ? src.mode : def.mode;
+    const seen = {};
+    const ids = [];
+    (Array.isArray(src.allowedGoogleIds) ? src.allowedGoogleIds : def.allowedGoogleIds).forEach(function(id) {
+      const s = String(id || '').trim();
+      if (s && !seen[s]) {
+        seen[s] = true;
+        ids.push(s);
+      }
+    });
+    merged[key] = { mode: mode, allowedGoogleIds: ids };
+  });
+
+  return {
+    features: merged,
+    updatedAt: (raw && raw.updatedAt) ? String(raw.updatedAt) : ''
+  };
+}
 
 // ============================================================================
 // HTTP Entry Points (doGet / doPost)
@@ -78,6 +124,14 @@ function doGet(e) {
       return jsonResponse({
         ok: true,
         users: db.users || []
+      });
+    }
+
+    if (action === 'whitelist_get') {
+      const db = readJsonDb(CONFIG.WHITELIST_DB_FILE, getDefaultWhitelist());
+      return jsonResponse({
+        ok: true,
+        whitelist: normalizeWhitelistDb(db)
       });
     }
 
@@ -424,6 +478,7 @@ function doPost(e) {
         name: String(rawUser.name || rawUser.nickname || '成員').trim(),
         nickname: String(rawUser.nickname || rawUser.name || '成員').trim(),
         avatar: String(rawUser.avatar || '').trim(),
+        email: String(rawUser.email || '').trim(),
         updatedAt: nowIso
       };
 
@@ -432,7 +487,8 @@ function doPost(e) {
         if (String(u.googleId) === gid) {
           found = true;
           return Object.assign({}, u, cleanUser, {
-            nickname: (rawUser.keepExistingNickname && u.nickname) ? u.nickname : cleanUser.nickname
+            nickname: (rawUser.keepExistingNickname && u.nickname) ? u.nickname : cleanUser.nickname,
+            email: cleanUser.email || u.email || ''
           });
         }
         return u;
@@ -444,6 +500,19 @@ function doPost(e) {
       writeJsonDb(CONFIG.USERS_DB_FILE, db);
       const savedUser = db.users.find(function(u) { return String(u.googleId) === gid; }) || cleanUser;
       return jsonResponse({ ok: true, user: savedUser, users: db.users });
+    }
+
+    // ---------------- Whitelist: Admin-Only Save ----------------
+    if (action === 'whitelist_save') {
+      const adminId = String(body.adminGoogleId || '').trim();
+      if (CONFIG.ADMIN_GOOGLE_IDS.indexOf(adminId) === -1) {
+        return jsonResponse({ ok: false, error: 'Forbidden: 僅限管理員（Patrick）修改白名單設定' });
+      }
+
+      const normalized = normalizeWhitelistDb(body.whitelist || {});
+      normalized.updatedAt = new Date().toISOString();
+      writeJsonDb(CONFIG.WHITELIST_DB_FILE, normalized);
+      return jsonResponse({ ok: true, whitelist: normalized });
     }
 
     return jsonResponse({ ok: false, error: 'Unknown POST action: ' + action });

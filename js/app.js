@@ -59,6 +59,13 @@ const App = {
       init: () => PokecentersModule.init()
     },
     {
+      id: 'whitelist',
+      name: '白名單',
+      icon: 'shield-check',
+      render: () => WhitelistModule.render(),
+      init: () => WhitelistModule.init()
+    },
+    {
       id: 'settings',
       name: '設定',
       icon: 'settings',
@@ -288,6 +295,19 @@ const App = {
   },
 
   switchTab(tabId, updateHistory = true) {
+    if (window.AuthManager && !AuthManager.canAccessFeature(tabId)) {
+      this.showToast(
+        tabId === 'whitelist'
+          ? '此功能屬於管理者權限，僅限 Patrick 使用'
+          : '此功能尚未開通權限，請聯繫管理員 Patrick',
+        'error'
+      );
+      if (this.activeTab !== 'dashboard') {
+        this.switchTab('dashboard', updateHistory);
+      }
+      return;
+    }
+
     const isDifferent = this.activeTab !== tabId;
     this.activeTab = tabId;
     
@@ -308,12 +328,67 @@ const App = {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   },
 
+  renderAccessDeniedView(mod) {
+    const isAdminOnly = mod.id === 'whitelist';
+    const isChecking = !isAdminOnly && window.AuthManager && !AuthManager.state.whitelistLoaded;
+
+    if (isChecking) {
+      return `
+        <div class="pb-24 pt-16 flex flex-col items-center justify-center space-y-3 text-slate-400 fade-in">
+          <div class="w-11 h-11 rounded-full border-4 border-indigo-500/20 border-t-indigo-500 animate-spin"></div>
+          <p class="text-xs font-bold">正在驗證功能存取權限...</p>
+        </div>
+      `;
+    }
+
+    return `
+      <div class="pb-24 pt-10 fade-in">
+        <div class="p-6 rounded-3xl bg-white dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700 text-center space-y-4 shadow-sm">
+          <div class="w-14 h-14 mx-auto rounded-2xl ${isAdminOnly ? 'bg-purple-50 dark:bg-purple-950/50 text-purple-600 dark:text-purple-400' : 'bg-amber-50 dark:bg-amber-950/50 text-amber-600 dark:text-amber-400'} flex items-center justify-center text-2xl">
+            ${isAdminOnly ? '🛡️' : '🔒'}
+          </div>
+          <div class="space-y-1">
+            <h2 class="text-base font-black text-slate-900 dark:text-white">
+              ${isAdminOnly ? '僅限管理者使用' : `尚未開通「${mod.name}」權限`}
+            </h2>
+            <p class="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+              ${isAdminOnly
+                ? '白名單管理屬於管理者權限，僅開放管理員 Patrick 存取。'
+                : '此功能目前採白名單制，請聯繫管理員 Patrick 開通您的 Google 帳號權限。'
+              }
+            </p>
+          </div>
+          <div class="flex items-center justify-center gap-2.5 pt-1">
+            ${!isAdminOnly ? `
+              <button
+                onclick="AuthManager.fetchWhitelist(true)"
+                class="px-4 py-2.5 rounded-2xl bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold tap-scale"
+              >
+                🔄 重新檢查權限
+              </button>
+            ` : ''}
+            <button
+              onclick="App.switchTab('dashboard')"
+              class="px-5 py-2.5 rounded-2xl bg-indigo-600 text-white text-xs font-extrabold tap-scale shadow-md shadow-indigo-600/20"
+            >
+              返回首頁
+            </button>
+          </div>
+        </div>
+      </div>
+    `;
+  },
+
   render() {
     const container = document.getElementById('module-content');
     const currentModule = this.modules.find(m => m.id === this.activeTab) || this.modules[0];
 
     if (container) {
-      container.innerHTML = currentModule.render();
+      if (window.AuthManager && !AuthManager.canAccessFeature(currentModule.id)) {
+        container.innerHTML = this.renderAccessDeniedView(currentModule);
+      } else {
+        container.innerHTML = currentModule.render();
+      }
     }
 
     this.updateHeader();

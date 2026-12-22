@@ -1,4 +1,4 @@
-const CACHE_NAME = 'my-app-v67';
+const CACHE_NAME = 'my-app-v68';
 const ASSETS_TO_CACHE = [
   './',
   './index.html',
@@ -18,6 +18,7 @@ const ASSETS_TO_CACHE = [
   './js/data/pokelids-data.json',
   './js/modules/pokecenters.js',
   './js/data/pokecenters-data.json',
+  './js/modules/whitelist.js',
   './js/modules/settings.js',
   './icons/icon-192.png',
   './icons/icon-512.png',

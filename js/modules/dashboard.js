@@ -79,6 +79,17 @@ const DashboardModule = {
       shadow: 'shadow-rose-500/25',
       badgeClass: 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 border border-emerald-200/50 dark:border-emerald-900/30',
       action: () => App.switchTab('pokecenters')
+    },
+    {
+      id: 'whitelist',
+      name: '白名單',
+      category: '管理者權限',
+      emoji: '🛡️',
+      desc: '管理所有功能的 Google 帳號存取權限',
+      gradient: 'from-violet-700 via-purple-700 to-fuchsia-700',
+      shadow: 'shadow-purple-600/30',
+      badgeClass: 'bg-purple-50 dark:bg-purple-950/60 text-purple-600 dark:text-purple-400 border border-purple-200/50 dark:border-purple-900/30',
+      action: () => App.switchTab('whitelist')
     }
   ],
 
@@ -127,7 +138,16 @@ const DashboardModule = {
     App.render();
   },
 
+  getAccessibleFeatures() {
+    if (!window.AuthManager) return this.features.filter(f => f.id !== 'whitelist');
+    return this.features.filter(f => AuthManager.canAccessFeature(f.id));
+  },
+
   openFeature(featureId) {
+    if (window.AuthManager && !AuthManager.canAccessFeature(featureId)) {
+      App.showToast('此功能尚未開通權限，請聯繫管理員 Patrick', 'error');
+      return;
+    }
     const feat = this.features.find(f => f.id === featureId);
     if (feat && feat.action) {
       feat.action();
@@ -253,8 +273,9 @@ const DashboardModule = {
   },
 
   render() {
+    const accessibleFeatures = this.getAccessibleFeatures();
     const favorites = this.getFavorites();
-    const favoriteFeatures = this.features.filter(f => favorites.includes(f.id));
+    const favoriteFeatures = accessibleFeatures.filter(f => favorites.includes(f.id));
 
     return `
       <div class="space-y-6 fade-in pb-16">
@@ -305,7 +326,7 @@ const DashboardModule = {
 
           <!-- Feature Cards Container -->
           <div id="feature-list" class="space-y-3">
-            ${this.features.map(feat => this.renderFeatureCard(feat, 'list')).join('')}
+            ${accessibleFeatures.map(feat => this.renderFeatureCard(feat, 'list')).join('')}
           </div>
         </div>
       </div>

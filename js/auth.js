@@ -6,13 +6,32 @@
  */
 const AuthManager = {
   GOOGLE_CLIENT_ID: '372326235102-2kuafp1v9mvv5djqfmc70hjuruomuqa3.apps.googleusercontent.com',
+  ADMIN_GOOGLE_IDS: ['101951112464223818728'], // Patrick
   USER_KEY: 'auth_user_v1',
   USER_COOKIE: 'myapp_auth_user_v1',
   MEMBERS_KEY: 'auth_members_v1',
+  WHITELIST_KEY: 'auth_whitelist_v1',
+
+  // Default access modes:
+  // - Multiplayer games: 'public' (open to all signed-in users by default)
+  // - Personal record features: 'whitelist' (requires admin Patrick's approval)
+  // - Admin tools: 'admin_only' (strictly Patrick only)
+  DEFAULT_FEATURE_MODES: {
+    werewolf: 'public',
+    codenames: 'public',
+    arthur: 'public',
+    larp: 'whitelist',
+    pokelids: 'whitelist',
+    pokecenters: 'whitelist',
+    whitelist: 'admin_only'
+  },
 
   state: {
-    user: null,         // { googleId, name, nickname, avatar }
-    members: [],        // [{ googleId, name, nickname, avatar, updatedAt }]
+    user: null,         // { googleId, name, nickname, avatar, email }
+    members: [],        // [{ googleId, name, nickname, avatar, email, updatedAt }]
+    whitelist: null,    // { features: { [featureId]: { mode, allowedGoogleIds } }, updatedAt }
+    whitelistLoaded: false,
+    syncingWhitelist: false,
     gisInitialized: false,
     syncingMembers: false
   },
@@ -20,8 +39,44 @@ const AuthManager = {
   init() {
     this.loadLocal();
     this.fetchMembers(false);
+    this.fetchWhitelist(false);
     this.initGisWhenReady();
     this.enforceLoginGate();
+  },
+
+  getDefaultWhitelist() {
+    const features = {};
+    Object.keys(this.DEFAULT_FEATURE_MODES).forEach(key => {
+      if (this.DEFAULT_FEATURE_MODES[key] === 'admin_only') return;
+      features[key] = {
+        mode: this.DEFAULT_FEATURE_MODES[key],
+        allowedGoogleIds: []
+      };
+    });
+    return { features, updatedAt: '' };
+  },
+
+  normalizeWhitelist(raw) {
+    const defaults = this.getDefaultWhitelist();
+    const srcFeatures = (raw && raw.features && typeof raw.features === 'object') ? raw.features : {};
+    const merged = {};
+    const allKeys = new Set([...Object.keys(defaults.features), ...Object.keys(srcFeatures)]);
+    allKeys.forEach(key => {
+      if (this.DEFAULT_FEATURE_MODES[key] === 'admin_only') return;
+      const def = defaults.features[key] || { mode: 'whitelist', allowedGoogleIds: [] };
+      const src = srcFeatures[key] || {};
+      const mode = (src.mode === 'public' || src.mode === 'whitelist') ? src.mode : def.mode;
+      const ids = Array.from(new Set(
+        (Array.isArray(src.allowedGoogleIds) ? src.allowedGoogleIds : def.allowedGoogleIds)
+          .map(id => String(id || '').trim())
+          .filter(Boolean)
+      ));
+      merged[key] = { mode, allowedGoogleIds: ids };
+    });
+    return {
+      features: merged,
+      updatedAt: (raw && raw.updatedAt) ? String(raw.updatedAt) : ''
+    };
   },
 
   loadLocal() {
@@ -43,6 +98,9 @@ const AuthManager = {
 
     const savedMembers = StorageManager.get(this.MEMBERS_KEY, []);
     this.state.members = Array.isArray(savedMembers) ? savedMembers : [];
+
+    const savedWhitelist = StorageManager.get(this.WHITELIST_KEY, null);
+    this.state.whitelist = this.normalizeWhitelist(savedWhitelist);
   },
 
   saveLocalUser() {
@@ -63,8 +121,52 @@ const AuthManager = {
     StorageManager.set(this.MEMBERS_KEY, this.state.members);
   },
 
+  saveLocalWhitelist() {
+    StorageManager.set(this.WHITELIST_KEY, this.normalizeWhitelist(this.state.whitelist));
+  },
+
   isGoogleLoggedIn() {
     return !!(this.state.user && this.state.user.googleId);
+  },
+
+  isAdminGoogleId(googleId) {
+    return this.ADMIN_GOOGLE_IDS.includes(String(googleId || '').trim());
+  },
+
+  isAdmin() {
+    if (!this.isGoogleLoggedIn()) return false;
+    return this.isAdminGoogleId(this.state.user.googleId);
+  },
+
+  getWhitelist() {
+    if (!this.state.whitelist) {
+      this.state.whitelist = this.getDefaultWhitelist();
+    }
+    return this.state.whitelist;
+  },
+
+  getFeatureRule(featureId) {
+    const wl = this.getWhitelist();
+    if (wl.features && wl.features[featureId]) {
+      return wl.features[featureId];
+    }
+    const defMode = this.DEFAULT_FEATURE_MODES[featureId] || 'whitelist';
+    return { mode: defMode, allowedGoogleIds: [] };
+  },
+
+  canAccessFeature(featureId) {
+    const id = String(featureId || '').toLowerCase();
+    if (!id || id === 'dashboard' || id === 'settings') return true;
+    if (id === 'whitelist' || this.DEFAULT_FEATURE_MODES[id] === 'admin_only') {
+      return this.isAdmin();
+    }
+    if (this.isAdmin()) return true;
+    if (!this.isGoogleLoggedIn()) return false;
+
+    const rule = this.getFeatureRule(id);
+    if (rule.mode === 'public') return true;
+    const myId = String(this.state.user.googleId);
+    return Array.isArray(rule.allowedGoogleIds) && rule.allowedGoogleIds.map(String).includes(myId);
   },
 
   getUser() {
@@ -246,7 +348,8 @@ const AuthManager = {
       googleId: String(payload.sub),
       name: payload.name || payload.given_name || 'Google 成員',
       nickname: payload.name || payload.given_name || 'Google 成員',
-      avatar: payload.picture || ''
+      avatar: payload.picture || '',
+      email: payload.email || ''
     };
 
     // Save locally immediately & unlock app
@@ -261,6 +364,7 @@ const AuthManager = {
     this.closeAuthModal();
     App.showToast(`✅ 歡迎 ${googleUser.nickname}！登入成功`, 'success');
     this.notifyAuthChanged();
+    this.fetchWhitelist(false);
 
     // Register / sync with Google Drive users_db.json
     try {
@@ -275,7 +379,8 @@ const AuthManager = {
           googleId: res.user.googleId,
           name: res.user.name,
           nickname: res.user.nickname || res.user.name,
-          avatar: res.user.avatar || googleUser.avatar
+          avatar: res.user.avatar || googleUser.avatar,
+          email: res.user.email || googleUser.email || ''
         };
         this.saveLocalUser();
 
@@ -339,6 +444,68 @@ const AuthManager = {
     return this.state.members;
   },
 
+  async fetchWhitelist(forceToast = false) {
+    if (this.state.syncingWhitelist) return this.getWhitelist();
+    this.state.syncingWhitelist = true;
+    try {
+      const res = await CloudStorage.get('whitelist_get');
+      if (res && res.whitelist) {
+        this.state.whitelist = this.normalizeWhitelist(res.whitelist);
+        this.saveLocalWhitelist();
+      }
+      this.state.whitelistLoaded = true;
+      window.dispatchEvent(new CustomEvent('myapp:whitelist-updated'));
+      if (window.App) {
+        if (App.activeTab === 'dashboard' || App.activeTab === 'whitelist' || !this.canAccessFeature(App.activeTab)) {
+          App.render();
+        }
+      }
+      if (forceToast) {
+        App.showToast('✅ 已同步最新白名單權限', 'success');
+      }
+    } catch (err) {
+      console.warn('[Auth] Failed to fetch whitelist:', err);
+      this.state.whitelistLoaded = true;
+      if (window.App && !this.canAccessFeature(App.activeTab)) {
+        App.render();
+      }
+      if (forceToast) {
+        const isNeedUpdate = err.isNeedsDeploy || (err.message && err.message.includes('Unknown'));
+        App.showToast(
+          isNeedUpdate
+            ? '請更新部署新版 GAS 後端程式碼以啟用雲端白名單同步'
+            : '白名單同步失敗，目前使用本機快取',
+          'error'
+        );
+      }
+    } finally {
+      this.state.syncingWhitelist = false;
+    }
+    return this.getWhitelist();
+  },
+
+  async saveWhitelist(nextWhitelist) {
+    if (!this.isAdmin()) {
+      throw new Error('僅限管理員（Patrick）修改白名單');
+    }
+    const normalized = this.normalizeWhitelist(nextWhitelist);
+    normalized.updatedAt = new Date().toISOString();
+    this.state.whitelist = normalized;
+    this.saveLocalWhitelist();
+    window.dispatchEvent(new CustomEvent('myapp:whitelist-updated'));
+
+    const res = await CloudStorage.post('whitelist_save', {
+      adminGoogleId: this.state.user.googleId,
+      whitelist: normalized
+    });
+    if (res && res.whitelist) {
+      this.state.whitelist = this.normalizeWhitelist(res.whitelist);
+      this.saveLocalWhitelist();
+      window.dispatchEvent(new CustomEvent('myapp:whitelist-updated'));
+    }
+    return this.state.whitelist;
+  },
+
   async updateNickname(newNickname) {
     const clean = String(newNickname || '').trim();
     if (!clean) return;
@@ -386,7 +553,12 @@ const AuthManager = {
   notifyAuthChanged() {
     if (window.App) {
       App.updateHeader();
-      if (App.activeTab === 'settings') {
+      if (
+        App.activeTab === 'dashboard' ||
+        App.activeTab === 'settings' ||
+        App.activeTab === 'whitelist' ||
+        !this.canAccessFeature(App.activeTab)
+      ) {
         App.render();
       }
     }

@@ -18,6 +18,7 @@ const LarpModule = {
   // Permission checks (Strictly bound to authorized Google account — no passcode)
   isAdmin() {
     if (!window.AuthManager || !AuthManager.isGoogleLoggedIn()) return false;
+    if (typeof AuthManager.isAdmin === 'function') return AuthManager.isAdmin();
     const u = AuthManager.getUser();
     return !!(u && this.ADMIN_GOOGLE_IDS.includes(String(u.googleId)));
   },
