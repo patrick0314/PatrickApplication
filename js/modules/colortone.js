@@ -46,6 +46,7 @@ const ColorToneModule = {
     guessH: 180,
     guessS: 50,
     guessB: 60,
+    hasTouchedSlider: false,
     hasLockedGuess: false,
 
     // Solo history
@@ -119,13 +120,14 @@ const ColorToneModule = {
         const theme = q.t || q.theme;
         const isPoke = typeof q.d === 'number' || (theme && theme.startsWith('pk_'));
         const isBrand = theme === 'brands' || q.mode === 'svg_brand';
-        const mode = q.mode || (isPoke ? 'canvas_recolor' : isBrand ? 'svg_brand' : 'grayscale_img');
         const recolor = q.recolor || (Array.isArray(q.r) ? {
           hue: q.r[0],
           hueTol: q.r[1],
           satMin: q.r[2],
           valMin: q.r[3]
         } : null);
+        // BOTH Pokémon AND same-origin local HD Anime portraits use full pixel-level canvas_recolor!
+        const mode = q.mode || (isBrand ? 'svg_brand' : (recolor ? 'canvas_recolor' : 'grayscale_img'));
 
         return {
           id: q.id,
@@ -138,8 +140,11 @@ const ColorToneModule = {
           img: q.img || (isPoke && q.d ? `${pokeBase}${q.d}.png` : ''),
           hex: q.h || q.hex || '#808080',
           recolor,
-          glyph: q.g || q.glyph || '★',
-          shape: q.sh || q.shape || 'rounded'
+          brandStyle: q.bs || 'app_tile',
+          brandLabel: q.lb || q.n || '',
+          brandSub: q.sb || '',
+          fixedC1: q.c1 || '#FFFFFF',
+          fixedC2: q.c2 || '#1E293B'
         };
       });
 
@@ -337,7 +342,9 @@ const ColorToneModule = {
   },
 
   // =========================================================================
-  // Live HTML5 Canvas Pixel Recoloring (Pokémon CORS Artwork)
+  // Full-HD Canvas Selective Cut-Out & Live Recoloring (Pokémon + Anime)
+  // Keeps ALL non-target regions in 100% REAL FULL COLOR, and cleanly cuts out
+  // (checkerboard mask) ONLY the target color region until player mixes HSB!
   // =========================================================================
   mountQuestionCanvas(q) {
     if (!q || q.mode !== 'canvas_recolor') return;
@@ -351,17 +358,22 @@ const ColorToneModule = {
     }
 
     const img = new Image();
-    img.crossOrigin = 'anonymous';
+    if (/^https?:\/\//i.test(q.img)) {
+      img.crossOrigin = 'anonymous';
+    }
     img.onload = () => {
-      const maxDim = 260;
-      const scale = Math.min(maxDim / img.width, maxDim / img.height, 1);
-      const w = Math.max(1, Math.round(img.width * scale));
-      const h = Math.max(1, Math.round(img.height * scale));
+      // Preserve full native HD resolution (up to 768px) for crisp 4K/Retina sharpness!
+      const maxDim = 768;
+      const scale = Math.min(maxDim / img.naturalWidth, maxDim / img.naturalHeight, 1);
+      const w = Math.max(1, Math.round(img.naturalWidth * scale));
+      const h = Math.max(1, Math.round(img.naturalHeight * scale));
 
       const off = document.createElement('canvas');
       off.width = w;
       off.height = h;
       const octx = off.getContext('2d', { willReadFrequently: true });
+      octx.imageSmoothingEnabled = true;
+      octx.imageSmoothingQuality = 'high';
       octx.drawImage(img, 0, 0, w, h);
 
       let imgData;
@@ -374,18 +386,16 @@ const ColorToneModule = {
 
       const data = imgData.data;
       const mask = new Uint8Array(w * h);
-      const lum = new Float32Array(w * h);
       const rule = q.recolor || { hue: 0, hueTol: 25, satMin: 0.2, valMin: 0.2 };
       const targetRgb = this.hexToRgb(q.hex);
       const targetHsb = this.rgbToHsb(targetRgb.r, targetRgb.g, targetRgb.b);
-      const targetVal = Math.max(0.15, targetHsb.b / 100);
+      const targetVal = Math.max(0.18, targetHsb.b / 100);
+      const isAnime = q.theme === 'anime';
 
       for (let i = 0, p = 0; i < data.length; i += 4, p++) {
         const a = data[i + 3];
         if (a < 40) continue;
         const r = data[i], g = data[i + 1], b = data[i + 2];
-        const gray = 0.299 * r + 0.587 * g + 0.114 * b;
-        lum[p] = gray;
 
         const hsb = this.rgbToHsb(r, g, b);
         let dh = Math.abs(hsb.h - rule.hue);
@@ -393,8 +403,12 @@ const ColorToneModule = {
         const sat = hsb.s / 100;
         const val = hsb.b / 100;
 
-        if (dh <= (rule.hueTol + 8) && sat >= Math.max(0.08, rule.satMin - 0.05) && val >= Math.max(0.12, rule.valMin - 0.05)) {
-          // Smooth feathering near hue edge
+        // Protect natural anime skin tones unless skin tone itself is the target
+        if (isAnime && !(rule.hue >= 8 && rule.hue <= 38 && targetHsb.s <= 48 && targetHsb.b >= 58)) {
+          if (hsb.h >= 8 && hsb.h <= 38 && sat <= 0.46 && val >= 0.60) continue;
+        }
+
+        if (dh <= (rule.hueTol + 8) && sat >= Math.max(0.09, rule.satMin - 0.04) && val >= Math.max(0.12, rule.valMin - 0.04)) {
           const edge = dh <= rule.hueTol ? 255 : Math.round(255 * (1 - (dh - rule.hueTol) / 8));
           mask[p] = Math.max(0, Math.min(255, edge));
         }
@@ -406,7 +420,6 @@ const ColorToneModule = {
         h,
         origData: new Uint8ClampedArray(data),
         mask,
-        lum,
         targetVal
       };
 
@@ -420,8 +433,8 @@ const ColorToneModule = {
 
   paintRecoloredCanvas(canvas, q, cache) {
     if (!canvas || !cache || !cache.ready) return;
-    canvas.width = cache.w;
-    canvas.height = cache.h;
+    if (canvas.width !== cache.w) canvas.width = cache.w;
+    if (canvas.height !== cache.h) canvas.height = cache.h;
     const ctx = canvas.getContext('2d');
     const out = ctx.createImageData(cache.w, cache.h);
     const dst = out.data;
@@ -434,40 +447,47 @@ const ColorToneModule = {
       return;
     }
 
-    const doTint = this.state.liveRecolorEnabled;
+    const showUserFill = this.state.hasTouchedSlider && this.state.liveRecolorEnabled;
     const gRgb = this.hsbToRgb(this.state.guessH, this.state.guessS, this.state.guessB);
-    const gV = Math.max(0.05, this.state.guessB / 100);
+    const w = cache.w;
+    const tile = Math.max(8, Math.round(w / 32)); // Crisp checkerboard size scaled to native HD width
 
     for (let i = 0, p = 0; i < src.length; i += 4, p++) {
       const a = src[i + 3];
       dst[i + 3] = a;
       if (a < 10) continue;
 
-      const gray = cache.lum[p];
       const m = cache.mask[p];
 
-      if (doTint && m > 0) {
-        // Preserve original lighting & shadows relative to target value!
+      // NON-TARGET REGIONS: Always preserve 100% authentic original full colors!
+      if (m === 0) {
+        dst[i] = src[i];
+        dst[i + 1] = src[i + 1];
+        dst[i + 2] = src[i + 2];
+        continue;
+      }
+
+      const alpha = m / 255;
+      if (showUserFill) {
+        // Fill cut-out region LIVE with player's HSB color, preserving authentic lighting & shadows!
         const origMax = Math.max(src[i], src[i + 1], src[i + 2]) / 255;
-        const shadeRatio = Math.max(0.35, Math.min(1.28, origMax / cache.targetVal));
+        const shadeRatio = Math.max(0.38, Math.min(1.26, origMax / cache.targetVal));
         const tr = Math.min(255, gRgb.r * shadeRatio);
         const tg = Math.min(255, gRgb.g * shadeRatio);
         const tb = Math.min(255, gRgb.b * shadeRatio);
 
-        if (m === 255) {
-          dst[i] = tr;
-          dst[i + 1] = tg;
-          dst[i + 2] = tb;
-        } else {
-          const alpha = m / 255;
-          dst[i] = gray * (1 - alpha) + tr * alpha;
-          dst[i + 1] = gray * (1 - alpha) + tg * alpha;
-          dst[i + 2] = gray * (1 - alpha) + tb * alpha;
-        }
+        dst[i] = src[i] * (1 - alpha) + tr * alpha;
+        dst[i + 1] = src[i + 1] * (1 - alpha) + tg * alpha;
+        dst[i + 2] = src[i + 2] * (1 - alpha) + tb * alpha;
       } else {
-        dst[i] = gray;
-        dst[i + 1] = gray;
-        dst[i + 2] = gray;
+        // Crisp "Cut-Out" (挖空) checkerboard pattern while preserving subtle contour depth
+        const x = p % w;
+        const y = (p - x) / w;
+        const isDarkCheck = ((Math.floor(x / tile) + Math.floor(y / tile)) & 1) === 1;
+        const checkVal = isDarkCheck ? 203 : 238;
+        dst[i] = src[i] * (1 - alpha) + checkVal * alpha;
+        dst[i + 1] = src[i + 1] * (1 - alpha) + checkVal * alpha;
+        dst[i + 2] = src[i + 2] * (1 - alpha) + checkVal * alpha;
       }
     }
 
@@ -483,6 +503,13 @@ const ColorToneModule = {
     if (channel === 'h') this.state.guessH = num;
     else if (channel === 's') this.state.guessS = num;
     else if (channel === 'b') this.state.guessB = num;
+
+    if (!this.state.hasTouchedSlider) {
+      this.state.hasTouchedSlider = true;
+      this.state.liveRecolorEnabled = true;
+      const btn = document.getElementById('colortone-recolor-toggle');
+      if (btn) btn.textContent = '🎨 填色預覽（點我看挖空）';
+    }
 
     this.updateLiveColorUI();
   },
@@ -504,7 +531,6 @@ const ColorToneModule = {
     if (sVal) sVal.textContent = `${s}%`;
     if (bVal) bVal.textContent = `${b}%`;
 
-    // Update Saturation & Brightness dynamic track backgrounds
     const sTrack = document.getElementById('colortone-slider-s');
     if (sTrack) {
       const s0 = this.hsbToHex(h, 0, b);
@@ -517,9 +543,23 @@ const ColorToneModule = {
       bTrack.style.background = `linear-gradient(to right, #000000, ${b100})`;
     }
 
-    // Update Brand SVG live fill if applicable
-    const brandFill = document.getElementById('colortone-brand-fill');
-    if (brandFill) brandFill.setAttribute('fill', hex);
+    // Update Brand SVG cut-out target elements live
+    const showUserFill = this.state.hasTouchedSlider && this.state.liveRecolorEnabled;
+    const brandFillVal = showUserFill ? hex : 'url(#ct-cutout-pat)';
+    document.querySelectorAll('.ct-brand-target').forEach(el => {
+      if (el.dataset.targetAttr === 'stroke') {
+        el.setAttribute('stroke', showUserFill ? hex : '#94a3b8');
+      } else {
+        el.setAttribute('fill', brandFillVal);
+        if (showUserFill) {
+          el.removeAttribute('stroke-dasharray');
+        } else {
+          el.setAttribute('stroke', '#94a3b8');
+          el.setAttribute('stroke-width', '2.5');
+          el.setAttribute('stroke-dasharray', '6 4');
+        }
+      }
+    });
 
     // Update Canvas pixel recolor on next animation frame
     const q = this.getCurrentQuestion();
@@ -536,10 +576,17 @@ const ColorToneModule = {
   },
 
   toggleLiveRecolor() {
-    this.state.liveRecolorEnabled = !this.state.liveRecolorEnabled;
+    if (!this.state.hasTouchedSlider) {
+      this.state.hasTouchedSlider = true;
+      this.state.liveRecolorEnabled = true;
+    } else {
+      this.state.liveRecolorEnabled = !this.state.liveRecolorEnabled;
+    }
     const btn = document.getElementById('colortone-recolor-toggle');
     if (btn) {
-      btn.textContent = this.state.liveRecolorEnabled ? '🎨 區域即時上色：開' : '⬛ 純黑白盲調：開';
+      btn.textContent = (this.state.hasTouchedSlider && this.state.liveRecolorEnabled)
+        ? '🎨 填色預覽（點我看挖空）'
+        : '✂️ 挖空區域（點我填色）';
     }
     this.updateLiveColorUI();
   },
@@ -552,6 +599,8 @@ const ColorToneModule = {
     this.state.guessH = 180;
     this.state.guessS = 50;
     this.state.guessB = 60;
+    this.state.hasTouchedSlider = false;
+    this.state.liveRecolorEnabled = true;
     this.state.hasLockedGuess = false;
   },
 
@@ -1201,7 +1250,7 @@ const ColorToneModule = {
                 <h1 class="text-base font-black text-slate-900 dark:text-white tracking-tight">動漫・寶可夢色感挑戰</h1>
               </div>
               <p class="text-[10px] font-semibold text-slate-400">
-                看黑白圖憑記憶調出真實色碼 · 共 ${this.state.questions.length} 道精選題
+                高清原彩圖局部挖空・憑記憶還原真實色碼 · 共 ${this.state.questions.length} 題
               </p>
             </div>
           </div>
@@ -1401,20 +1450,326 @@ const ColorToneModule = {
   // =========================================================================
   // Rendering: Active Play Stage (Shared for Solo & Multiplayer PK)
   // =========================================================================
-  renderBrandSvgHTML(q, fillHex) {
-    const shape = q.shape || 'rounded';
-    let shapeEl = `<rect x="20" y="20" width="120" height="120" rx="28" id="colortone-brand-fill" fill="${fillHex}" stroke="rgba(255,255,255,0.25)" stroke-width="4" />`;
-    if (shape === 'circle') {
-      shapeEl = `<circle cx="80" cy="80" r="62" id="colortone-brand-fill" fill="${fillHex}" stroke="rgba(255,255,255,0.25)" stroke-width="4" />`;
-    } else if (shape === 'pill') {
-      shapeEl = `<rect x="14" y="34" width="132" height="92" rx="26" id="colortone-brand-fill" fill="${fillHex}" stroke="rgba(255,255,255,0.25)" stroke-width="4" />`;
-    } else if (shape === 'shield') {
-      shapeEl = `<path d="M80 14 L136 34 V82 C136 116 110 138 80 148 C50 138 24 116 24 82 V34 Z" id="colortone-brand-fill" fill="${fillHex}" stroke="rgba(255,255,255,0.25)" stroke-width="4" />`;
+  // =========================================================================
+  // Rendering: 4K Vector Multi-Color Brand Scenes (Selective Cut-Out!)
+  // Every non-target brand color stays 100% authentic; ONLY the target region
+  // is cut out (checkerboard pattern) and fills live as the player drags HSB.
+  // =========================================================================
+  renderBrandSvgHTML(q, fillHex, isReveal = false) {
+    const showFilled = isReveal || (this.state.hasTouchedSlider && this.state.liveRecolorEnabled);
+    const tFill = isReveal ? q.hex : (showFilled ? fillHex : 'url(#ct-cutout-pat)');
+    const tStrokeAttr = (!isReveal && !showFilled) ? 'stroke="#94a3b8" stroke-width="2.5" stroke-dasharray="6 4"' : '';
+    const c1 = q.fixedC1 || '#FFFFFF';
+    const c2 = q.fixedC2 || '#1E293B';
+    const lb = this.escapeHtml(q.brandLabel || q.nameZh);
+    const sb = this.escapeHtml(q.brandSub || '');
+    const style = q.brandStyle || 'app_tile';
+
+    const defs = `
+      <defs>
+        <pattern id="ct-cutout-pat" width="12" height="12" patternUnits="userSpaceOnUse">
+          <rect width="12" height="12" fill="#e2e8f0"/>
+          <rect width="6" height="6" fill="#cbd5e1"/>
+          <rect x="6" y="6" width="6" height="6" fill="#cbd5e1"/>
+        </pattern>
+      </defs>
+    `;
+
+    let body = '';
+    if (style === 'seven11') {
+      body = `
+        <rect x="20" y="24" width="240" height="152" rx="18" fill="#ffffff" stroke="#e2e8f0" stroke-width="3"/>
+        <rect x="20" y="24" width="240" height="32" rx="14" fill="${c1}"/>
+        <rect x="20" y="42" width="240" height="16" fill="${c1}"/>
+        <rect x="20" y="144" width="240" height="32" rx="14" fill="${c2}"/>
+        <rect x="20" y="140" width="240" height="16" fill="${c2}"/>
+        <rect class="ct-brand-target" x="20" y="68" width="240" height="62" fill="${tFill}" ${tStrokeAttr}/>
+        <rect x="96" y="34" width="88" height="132" rx="14" fill="#ffffff" stroke="#e2e8f0" stroke-width="2"/>
+        <text class="ct-brand-target" x="140" y="128" text-anchor="middle" font-size="88" font-weight="900" font-family="Arial Black, sans-serif" fill="${tFill}" ${tStrokeAttr}>7</text>
+        <rect x="94" y="88" width="92" height="24" rx="4" fill="#ffffff"/>
+        <text x="140" y="106" text-anchor="middle" font-size="18" font-weight="900" letter-spacing="1.5" fill="${c1}">${sb}</text>
+      `;
+    } else if (style === 'famima') {
+      body = `
+        <rect x="20" y="26" width="240" height="148" rx="18" fill="#ffffff" stroke="#e2e8f0" stroke-width="3"/>
+        <rect class="ct-brand-target" x="20" y="26" width="240" height="38" rx="14" fill="${tFill}" ${tStrokeAttr}/>
+        <rect x="20" y="138" width="240" height="36" rx="14" fill="${c1}"/>
+        <text x="140" y="106" text-anchor="middle" font-size="28" font-weight="900" fill="${c1}">${lb}</text>
+        <text x="140" y="128" text-anchor="middle" font-size="13" font-weight="800" fill="#64748b">${sb}</text>
+      `;
+    } else if (style === 'ikea_blue') {
+      body = `
+        <rect class="ct-brand-target" x="20" y="36" width="240" height="128" rx="16" fill="${tFill}" ${tStrokeAttr}/>
+        <ellipse cx="140" cy="100" rx="102" ry="46" fill="${c1}"/>
+        <text x="140" y="117" text-anchor="middle" font-size="52" font-weight="900" letter-spacing="4" font-family="Arial Black, sans-serif" fill="${c2}">IKEA</text>
+      `;
+    } else if (style === 'ikea_yellow') {
+      body = `
+        <rect x="20" y="36" width="240" height="128" rx="16" fill="${c1}"/>
+        <ellipse class="ct-brand-target" cx="140" cy="100" rx="102" ry="46" fill="${tFill}" ${tStrokeAttr}/>
+        <text x="140" y="117" text-anchor="middle" font-size="52" font-weight="900" letter-spacing="4" font-family="Arial Black, sans-serif" fill="${c2}">IKEA</text>
+      `;
+    } else if (style === 'mcd') {
+      body = `
+        <rect x="30" y="24" width="220" height="152" rx="24" fill="${c1}"/>
+        <path class="ct-brand-target" d="M74 148 C74 72, 102 52, 120 52 C133 52, 140 74, 140 96 C140 74, 147 52, 160 52 C178 52, 206 72, 206 148 L184 148 C184 94, 170 74, 159 74 C150 74, 146 95, 146 138 L134 138 C134 95, 130 74, 121 74 C110 74, 96 94, 96 148 Z" fill="${tFill}" ${tStrokeAttr}/>
+      `;
+    } else if (style === 'giftbox') {
+      body = `
+        <rect class="ct-brand-target" x="58" y="54" width="164" height="122" rx="14" fill="${tFill}" ${tStrokeAttr}/>
+        <rect class="ct-brand-target" x="48" y="42" width="184" height="32" rx="10" fill="${tFill}" ${tStrokeAttr}/>
+        <!-- Real authentic Ribbon & Bow -->
+        <rect x="128" y="42" width="24" height="134" fill="${c1}"/>
+        <rect x="58" y="102" width="164" height="20" fill="${c1}"/>
+        <ellipse cx="118" cy="34" rx="24" ry="12" transform="rotate(-18 118 34)" fill="none" stroke="${c1}" stroke-width="8"/>
+        <ellipse cx="162" cy="34" rx="24" ry="12" transform="rotate(18 162 34)" fill="none" stroke="${c1}" stroke-width="8"/>
+        <circle cx="140" cy="40" r="10" fill="${c1}"/>
+        <rect x="82" y="142" width="116" height="22" rx="6" fill="rgba(255,255,255,0.88)"/>
+        <text x="140" y="157" text-anchor="middle" font-size="11" font-weight="900" letter-spacing="1.2" fill="#0f172a">${lb}</text>
+      `;
+    } else if (style === 'coffee_cup') {
+      body = `
+        <path d="M92 44 L188 44 L176 178 L104 178 Z" fill="${c2}" stroke="#cbd5e1" stroke-width="3"/>
+        <rect x="84" y="30" width="112" height="18" rx="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="2.5"/>
+        <rect x="92" y="18" width="96" height="14" rx="5" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="2"/>
+        <!-- Real kraft cup sleeve -->
+        <path d="M96 82 L184 82 L180 144 L100 144 Z" fill="${c1}"/>
+        <!-- Target cut-out circular logo -->
+        <circle class="ct-brand-target" cx="140" cy="113" r="28" fill="${tFill}" ${tStrokeAttr}/>
+        <circle cx="140" cy="113" r="21" fill="none" stroke="#ffffff" stroke-width="2" opacity="0.9"/>
+        <text x="140" y="121" text-anchor="middle" font-size="22" fill="#ffffff">★</text>
+      `;
+    } else if (style === 'switch') {
+      body = `
+        <!-- Left Real Neon Blue Joy-Con -->
+        <path d="M36 42 H74 V158 H36 C24 158 18 148 18 134 V66 C18 52 24 42 36 42 Z" fill="${c1}"/>
+        <circle cx="46" cy="76" r="10" fill="#1e293b"/>
+        <circle cx="46" cy="114" r="4" fill="#1e293b"/><circle cx="46" cy="130" r="4" fill="#1e293b"/>
+        <circle cx="38" cy="122" r="4" fill="#1e293b"/><circle cx="54" cy="122" r="4" fill="#1e293b"/>
+        <!-- Real Matte Black Screen -->
+        <rect x="74" y="42" width="132" height="116" fill="${c2}"/>
+        <rect x="84" y="52" width="112" height="96" rx="4" fill="#0f172a"/>
+        <text x="140" y="106" text-anchor="middle" font-size="16" font-weight="900" letter-spacing="2" fill="#ffffff">SWITCH</text>
+        <!-- Right Target Cut-Out Joy-Con -->
+        <path class="ct-brand-target" d="M206 42 H244 C256 42 262 52 262 66 V134 C262 148 256 158 244 158 H206 V42 Z" fill="${tFill}" ${tStrokeAttr}/>
+        <circle cx="234" cy="120" r="10" fill="#1e293b"/>
+        <circle cx="234" cy="72" r="4" fill="#1e293b"/><circle cx="234" cy="88" r="4" fill="#1e293b"/>
+        <circle cx="226" cy="80" r="4" fill="#1e293b"/><circle cx="242" cy="80" r="4" fill="#1e293b"/>
+      `;
+    } else if (style === 'pepsi') {
+      body = `
+        <clipPath id="pepsi-clip"><circle cx="140" cy="100" r="68"/></clipPath>
+        <circle cx="140" cy="100" r="72" fill="#ffffff" stroke="#cbd5e1" stroke-width="3"/>
+        <g clip-path="url(#pepsi-clip)">
+          <rect x="68" y="28" width="144" height="144" fill="#ffffff"/>
+          <path d="M68 28 H212 V94 C180 74 115 112 68 88 Z" fill="${c1}"/>
+          <path class="ct-brand-target" d="M68 118 C115 138 175 100 212 114 V174 H68 Z" fill="${tFill}" ${tStrokeAttr}/>
+        </g>
+      `;
+    } else if (style === 'dominos') {
+      body = `
+        <g transform="rotate(-45 140 100)">
+          <rect x="96" y="34" width="88" height="64" rx="12" fill="${c1}"/>
+          <circle cx="140" cy="66" r="10" fill="#ffffff"/>
+          <rect class="ct-brand-target" x="96" y="102" width="88" height="64" rx="12" fill="${tFill}" ${tStrokeAttr}/>
+          <circle cx="122" cy="122" r="9" fill="#ffffff"/>
+          <circle cx="158" cy="146" r="9" fill="#ffffff"/>
+        </g>
+      `;
+    } else if (style === 'split_word') {
+      body = `
+        <rect x="20" y="42" width="240" height="116" rx="22" fill="#ffffff" stroke="#e2e8f0" stroke-width="3"/>
+        <text x="86" y="114" text-anchor="middle" font-size="40" font-weight="900" font-family="Arial Black, sans-serif" fill="${c1}">${lb}</text>
+        <rect class="ct-brand-target" x="142" y="66" width="102" height="68" rx="14" fill="${tFill}" ${tStrokeAttr}/>
+        <text x="193" y="112" text-anchor="middle" font-size="32" font-weight="900" font-family="Arial Black, sans-serif" fill="#ffffff">${sb}</text>
+      `;
+    } else if (style === 'split_word_left') {
+      body = `
+        <rect x="20" y="42" width="240" height="116" rx="22" fill="#ffffff" stroke="#e2e8f0" stroke-width="3"/>
+        <rect class="ct-brand-target" x="38" y="66" width="110" height="68" rx="14" fill="${tFill}" ${tStrokeAttr}/>
+        <text x="93" y="113" text-anchor="middle" font-size="38" font-weight="900" font-family="Arial Black, sans-serif" fill="#ffffff">${lb}</text>
+        <text x="196" y="114" text-anchor="middle" font-size="44" font-weight="900" font-family="Arial Black, sans-serif" fill="${c1}">${sb}</text>
+      `;
+    } else if (style === 'thsr') {
+      body = `
+        <!-- Real sleek white bullet train nose + dark glass -->
+        <rect x="18" y="152" width="244" height="10" rx="5" fill="#94a3b8"/>
+        <path d="M28 148 H248 C248 118 228 74 176 58 L46 58 C34 58 28 66 28 78 Z" fill="#ffffff" stroke="#cbd5e1" stroke-width="3"/>
+        <path d="M162 66 C194 74 214 90 226 108 H172 L152 66 Z" fill="${c1}"/>
+        <rect x="52" y="76" width="84" height="24" rx="6" fill="${c1}"/>
+        <!-- Target cut-out THSR Orange aerodynamic stripe -->
+        <path class="ct-brand-target" d="M28 114 H238 L244 134 H28 Z" fill="${tFill}" ${tStrokeAttr}/>
+        <text x="86" y="130" text-anchor="middle" font-size="13" font-weight="900" fill="#ffffff">${lb}</text>
+      `;
+    } else if (style === 'signboard') {
+      body = `
+        <rect class="ct-brand-target" x="26" y="30" width="228" height="140" rx="20" fill="${tFill}" ${tStrokeAttr}/>
+        <rect x="38" y="42" width="204" height="116" rx="14" fill="none" stroke="${c1}" stroke-width="5"/>
+        <text x="140" y="114" text-anchor="middle" font-size="50" font-weight="900" fill="${c1}">${lb}</text>
+        <text x="140" y="142" text-anchor="middle" font-size="13" font-weight="800" fill="${c1}">${sb}</text>
+      `;
+    } else if (style === 'artdeco') {
+      body = `
+        <rect class="ct-brand-target" x="26" y="28" width="228" height="144" rx="18" fill="${tFill}" ${tStrokeAttr}/>
+        <rect x="38" y="40" width="204" height="120" rx="10" fill="none" stroke="${c1}" stroke-width="4"/>
+        <rect x="46" y="48" width="188" height="104" rx="6" fill="none" stroke="${c1}" stroke-width="1.5" stroke-dasharray="4 3"/>
+        <text x="140" y="106" text-anchor="middle" font-size="34" font-weight="900" letter-spacing="4" fill="${c1}">${lb}</text>
+        <text x="140" y="134" text-anchor="middle" font-size="13" font-weight="800" letter-spacing="2" fill="${c2}">${sb}</text>
+      `;
+    } else if (style === 'mrt') {
+      body = `
+        <rect x="20" y="26" width="240" height="148" rx="18" fill="${c1}"/>
+        <rect x="20" y="26" width="240" height="44" rx="14" fill="#0f172a"/>
+        <text x="140" y="54" text-anchor="middle" font-size="14" font-weight="800" letter-spacing="2" fill="#94a3b8">TAIPEI METRO 台北捷運</text>
+        <!-- Target cut-out line color bar & station code badge -->
+        <rect class="ct-brand-target" x="34" y="88" width="64" height="58" rx="14" fill="${tFill}" ${tStrokeAttr}/>
+        <text x="66" y="128" text-anchor="middle" font-size="30" font-weight="900" fill="#ffffff">${lb}</text>
+        <text x="180" y="114" text-anchor="middle" font-size="22" font-weight="900" fill="#ffffff">${sb}</text>
+        <rect class="ct-brand-target" x="114" y="130" width="132" height="16" rx="8" fill="${tFill}" ${tStrokeAttr}/>
+      `;
+    } else if (style === 'ferrari') {
+      body = `
+        <rect class="ct-brand-target" x="26" y="26" width="228" height="148" rx="24" fill="${tFill}" ${tStrokeAttr}/>
+        <!-- Real Ferrari Scuderia Yellow Shield + Italian Tricolor -->
+        <path d="M104 42 H176 V112 C176 138 140 156 140 156 C140 156 104 138 104 112 Z" fill="${c1}" stroke="#111827" stroke-width="3.5"/>
+        <rect x="106" y="44" width="23" height="12" fill="#009246"/>
+        <rect x="129" y="44" width="22" height="12" fill="#ffffff"/>
+        <rect x="151" y="44" width="23" height="12" fill="#ce2b37"/>
+        <text x="140" y="116" text-anchor="middle" font-size="34" font-weight="900" fill="#111827">SF</text>
+      `;
+    } else if (style === 'shield_gold') {
+      body = `
+        <path d="M140 18 L216 42 V108 C216 148 182 174 140 186 C98 174 64 148 64 108 V42 Z" fill="${c1}"/>
+        <path class="ct-brand-target" d="M140 30 L204 50 V106 C204 140 175 162 140 172 C105 162 76 140 76 106 V50 Z" fill="${tFill}" ${tStrokeAttr}/>
+        <text x="140" y="118" text-anchor="middle" font-size="42" font-weight="900" fill="${c1}">${lb}</text>
+      `;
+    } else if (style === 'spotify') {
+      body = `
+        <rect x="26" y="22" width="228" height="156" rx="24" fill="${c1}"/>
+        <circle class="ct-brand-target" cx="140" cy="100" r="58" fill="${tFill}" ${tStrokeAttr}/>
+        <path d="M106 84 C132 74 158 76 178 88" fill="none" stroke="${c1}" stroke-width="9" stroke-linecap="round"/>
+        <path d="M112 104 C134 96 155 98 172 108" fill="none" stroke="${c1}" stroke-width="8" stroke-linecap="round"/>
+        <path d="M118 122 C136 116 152 118 164 126" fill="none" stroke="${c1}" stroke-width="7" stroke-linecap="round"/>
+      `;
+    } else if (style === 'yt_player') {
+      body = `
+        <rect x="20" y="24" width="240" height="152" rx="20" fill="${c2}"/>
+        <rect x="34" y="150" width="212" height="6" rx="3" fill="#334155"/>
+        <rect x="34" y="150" width="90" height="6" rx="3" fill="#94a3b8"/>
+        <rect class="ct-brand-target" x="78" y="48" width="124" height="84" rx="22" fill="${tFill}" ${tStrokeAttr}/>
+        <polygon points="126,72 126,108 160,90" fill="#ffffff"/>
+      `;
+    } else if (style === 'app_bubble') {
+      body = `
+        <rect class="ct-brand-target" x="62" y="22" width="156" height="156" rx="36" fill="${tFill}" ${tStrokeAttr}/>
+        <ellipse cx="140" cy="96" rx="54" ry="42" fill="#ffffff"/>
+        <polygon points="126,134 150,134 134,152" fill="#ffffff"/>
+        <text x="140" y="106" text-anchor="middle" font-size="28" font-weight="900" fill="#0f172a">${lb}</text>
+      `;
+    } else if (style === 'soda_can') {
+      body = `
+        <rect x="88" y="22" width="104" height="14" rx="6" fill="#cbd5e1"/>
+        <rect x="94" y="168" width="92" height="12" rx="5" fill="#94a3b8"/>
+        <rect class="ct-brand-target" x="84" y="34" width="112" height="136" rx="12" fill="${tFill}" ${tStrokeAttr}/>
+        <path d="M84 114 C118 96 162 126 196 104" fill="none" stroke="#ffffff" stroke-width="7" stroke-linecap="round"/>
+        <text x="140" y="92" text-anchor="middle" font-size="18" font-weight="900" font-style="italic" fill="#ffffff">${lb}</text>
+      `;
+    } else if (style === 'shop_bag') {
+      body = `
+        <path d="M108 58 C108 32 172 32 172 58" fill="none" stroke="#cbd5e1" stroke-width="8" stroke-linecap="round"/>
+        <rect class="ct-brand-target" x="68" y="54" width="144" height="124" rx="18" fill="${tFill}" ${tStrokeAttr}/>
+        <text x="140" y="128" text-anchor="middle" font-size="${lb.length > 2 ? '32' : '54'}" font-weight="900" fill="#ffffff">${lb}</text>
+        <text x="140" y="156" text-anchor="middle" font-size="13" font-weight="800" fill="rgba(255,255,255,0.9)">${sb}</text>
+      `;
+    } else if (style === 'postbox') {
+      body = `
+        <!-- Real neighboring Red Express Postbox on right for unmistakable Taiwan context -->
+        <rect x="166" y="44" width="70" height="132" rx="12" fill="${c2}"/>
+        <rect x="178" y="64" width="46" height="12" rx="4" fill="#1e293b"/>
+        <text x="201" y="114" text-anchor="middle" font-size="14" font-weight="900" fill="#ffffff">限時</text>
+        <!-- Target cut-out Green Regular Postbox on left -->
+        <rect class="ct-brand-target" x="44" y="36" width="104" height="140" rx="14" fill="${tFill}" ${tStrokeAttr}/>
+        <rect x="64" y="58" width="64" height="14" rx="4" fill="#1e293b"/>
+        <circle cx="96" cy="118" r="24" fill="none" stroke="#ffffff" stroke-width="3.5"/>
+        <text x="96" y="127" text-anchor="middle" font-size="24" font-weight="900" fill="#ffffff">${lb}</text>
+      `;
+    } else if (style === 'two_stripe') {
+      body = `
+        <rect x="20" y="30" width="240" height="140" rx="20" fill="#ffffff" stroke="#e2e8f0" stroke-width="3"/>
+        <rect class="ct-brand-target" x="20" y="30" width="240" height="92" rx="16" fill="${tFill}" ${tStrokeAttr}/>
+        <rect x="20" y="132" width="240" height="38" rx="14" fill="${c1}"/>
+        <text x="140" y="90" text-anchor="middle" font-size="34" font-weight="900" fill="#ffffff">${lb}</text>
+        <text x="140" y="156" text-anchor="middle" font-size="14" font-weight="900" fill="#ffffff">${sb}</text>
+      `;
+    } else if (style === 'costco') {
+      body = `
+        <rect x="20" y="34" width="240" height="132" rx="18" fill="#ffffff" stroke="#e2e8f0" stroke-width="3"/>
+        <rect class="ct-brand-target" x="34" y="54" width="212" height="52" rx="10" fill="${tFill}" ${tStrokeAttr}/>
+        <text x="140" y="92" text-anchor="middle" font-size="36" font-weight="900" font-style="italic" fill="#ffffff">${lb}</text>
+        <rect x="44" y="114" width="192" height="8" rx="4" fill="${c1}"/>
+        <rect x="44" y="128" width="192" height="8" rx="4" fill="${c1}"/>
+        <text x="140" y="154" text-anchor="middle" font-size="13" font-weight="900" letter-spacing="3" fill="${c1}">${sb}</text>
+      `;
+    } else if (style === 'lego') {
+      body = `
+        <rect x="70" y="24" width="32" height="14" rx="4" fill="#cbd5e1"/>
+        <rect x="124" y="24" width="32" height="14" rx="4" fill="#cbd5e1"/>
+        <rect x="178" y="24" width="32" height="14" rx="4" fill="#cbd5e1"/>
+        <rect class="ct-brand-target" x="56" y="36" width="168" height="140" rx="16" fill="${tFill}" ${tStrokeAttr}/>
+        <text x="140" y="120" text-anchor="middle" font-size="42" font-weight="900" font-style="italic" fill="#ffffff" stroke="${c1}" stroke-width="3">LEGO</text>
+      `;
+    } else if (style === 'kfc') {
+      body = `
+        <rect x="52" y="24" width="176" height="152" rx="18" fill="#ffffff" stroke="#e2e8f0" stroke-width="3"/>
+        <rect class="ct-brand-target" x="62" y="26" width="36" height="148" rx="6" fill="${tFill}" ${tStrokeAttr}/>
+        <rect class="ct-brand-target" x="182" y="26" width="36" height="148" rx="6" fill="${tFill}" ${tStrokeAttr}/>
+        <circle cx="140" cy="86" r="32" fill="#111827"/>
+        <text x="140" y="96" text-anchor="middle" font-size="24" font-weight="900" fill="#ffffff">🍗</text>
+        <text x="140" y="152" text-anchor="middle" font-size="30" font-weight="900" font-style="italic" fill="#111827">KFC</text>
+      `;
+    } else if (style === 'dark_letter') {
+      body = `
+        <rect x="56" y="22" width="168" height="156" rx="28" fill="${c1}"/>
+        <path class="ct-brand-target" d="M100 150 V50 H122 L158 118 V50 H180 V150 H158 L122 82 V150 Z" fill="${tFill}" ${tStrokeAttr}/>
+      `;
+    } else if (style === 'ig_cam') {
+      body = `
+        <rect x="52" y="22" width="176" height="156" rx="34" fill="${c1}"/>
+        <rect class="ct-brand-target" x="66" y="36" width="148" height="128" rx="28" fill="${tFill}" ${tStrokeAttr}/>
+        <rect x="86" y="54" width="108" height="92" rx="24" fill="none" stroke="#ffffff" stroke-width="7"/>
+        <circle cx="140" cy="100" r="24" fill="none" stroke="#ffffff" stroke-width="7"/>
+        <circle cx="174" cy="70" r="6" fill="#ffffff"/>
+      `;
+    } else if (style === 'circle_badge') {
+      body = `
+        <rect x="26" y="22" width="228" height="156" rx="24" fill="${c2}"/>
+        <circle class="ct-brand-target" cx="140" cy="100" r="58" fill="${tFill}" ${tStrokeAttr}/>
+        <text x="140" y="114" text-anchor="middle" font-size="${lb.length > 2 ? '26' : '46'}" font-weight="900" fill="${c1}">${lb}</text>
+      `;
+    } else if (style === 'square_logo') {
+      const lines = lb.split('\n');
+      body = `
+        <rect x="26" y="22" width="228" height="156" rx="24" fill="${c2}"/>
+        <rect class="ct-brand-target" x="72" y="32" width="136" height="136" rx="14" fill="${tFill}" ${tStrokeAttr}/>
+        ${lines.length > 1
+          ? `<text x="140" y="92" text-anchor="middle" font-size="36" font-weight="900" letter-spacing="2" fill="${c1}">${lines[0]}</text><text x="140" y="138" text-anchor="middle" font-size="36" font-weight="900" letter-spacing="2" fill="${c1}">${lines[1]}</text>`
+          : `<text x="140" y="110" text-anchor="middle" font-size="32" font-weight="900" letter-spacing="2" fill="${c1}">${lb}</text>`
+        }
+      `;
+    } else {
+      // app_tile / ribbon_badge / shield_card default crisp multi-layer frame
+      body = `
+        <rect x="26" y="22" width="228" height="156" rx="26" fill="${c2}"/>
+        <rect class="ct-brand-target" x="62" y="36" width="156" height="128" rx="28" fill="${tFill}" ${tStrokeAttr}/>
+        <text x="140" y="108" text-anchor="middle" font-size="${lb.length > 5 ? '24' : lb.length > 2 ? '32' : '46'}" font-weight="900" fill="${c1}">${lb}</text>
+        ${sb ? `<text x="140" y="140" text-anchor="middle" font-size="12" font-weight="800" opacity="0.85" fill="${c1}">${sb}</text>` : ''}
+      `;
     }
+
     return `
-      <svg viewBox="0 0 160 160" class="w-40 h-40 drop-shadow-xl">
-        ${shapeEl}
-        <text x="80" y="92" text-anchor="middle" font-size="44" font-weight="900" fill="#ffffff" style="filter: drop-shadow(0 2px 4px rgba(0,0,0,0.3));">${this.escapeHtml(q.glyph || '★')}</text>
+      <svg viewBox="0 0 280 200" class="w-full h-full max-w-[280px] max-h-[200px] drop-shadow-md">
+        ${defs}
+        ${body}
       </svg>
     `;
   },
@@ -1490,19 +1845,10 @@ const ColorToneModule = {
             ${q.hintZh ? `<p class="text-[11px] text-slate-400">${this.escapeHtml(q.hintZh)}</p>` : ''}
           </div>
 
-          <!-- Visual Display Box -->
-          <div class="relative mx-auto w-full max-w-[260px] h-[210px] rounded-2xl bg-slate-100 dark:bg-slate-900/80 border border-slate-200/60 dark:border-slate-700/60 flex items-center justify-center overflow-hidden">
+          <!-- Visual Display Box (Full HD Retina / 4K Vector Stage) -->
+          <div class="relative mx-auto w-full max-w-[320px] h-[240px] rounded-2xl bg-slate-100 dark:bg-slate-900/80 border border-slate-200/60 dark:border-slate-700/60 flex items-center justify-center overflow-hidden p-2">
             ${q.mode === 'canvas_recolor' ? `
-              <canvas id="colortone-canvas" class="max-w-[92%] max-h-[92%] object-contain"></canvas>
-              ${!isReveal ? `
-                <button
-                  id="colortone-recolor-toggle"
-                  onclick="ColorToneModule.toggleLiveRecolor()"
-                  class="absolute bottom-2 right-2 px-2 py-1 rounded-lg bg-slate-900/75 text-white text-[9px] font-bold backdrop-blur-sm tap-scale"
-                >
-                  ${this.state.liveRecolorEnabled ? '🎨 區域即時上色：開' : '⬛ 純黑白盲調：開'}
-                </button>
-              ` : ''}
+              <canvas id="colortone-canvas" class="max-w-full max-h-full object-contain rounded-xl"></canvas>
             ` : q.mode === 'grayscale_img' ? `
               <img
                 src="${this.escapeHtml(q.img)}"
@@ -1511,8 +1857,18 @@ const ColorToneModule = {
                 class="w-full h-full object-contain transition-all duration-700 ${isReveal ? '' : 'grayscale contrast-110'}"
               />
             ` : `
-              ${this.renderBrandSvgHTML(q, isReveal ? q.hex : liveHex)}
+              ${this.renderBrandSvgHTML(q, liveHex, isReveal)}
             `}
+
+            ${!isReveal && (q.mode === 'canvas_recolor' || q.mode === 'svg_brand') ? `
+              <button
+                id="colortone-recolor-toggle"
+                onclick="ColorToneModule.toggleLiveRecolor()"
+                class="absolute bottom-2 right-2 px-2.5 py-1 rounded-lg bg-slate-900/80 text-white text-[10px] font-bold backdrop-blur-sm tap-scale shadow"
+              >
+                ${(this.state.hasTouchedSlider && this.state.liveRecolorEnabled) ? '🎨 填色預覽（點我看挖空）' : '✂️ 挖空區域（滑動即填色）'}
+              </button>
+            ` : ''}
 
             ${isReveal ? `
               <span class="absolute top-2 left-2 px-2 py-0.5 rounded-full bg-emerald-500 text-white text-[10px] font-black shadow">
