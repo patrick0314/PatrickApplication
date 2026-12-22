@@ -74,6 +74,7 @@ const ColorToneModule = {
   _countdownTimer: null,
   _canvasCache: {},           // { [questionId]: { img, w, h, origData, mask } }
   _rafRecolor: null,
+  _recentQuestionIds: new Set(),
 
   // =========================================================================
   // Initialization & Dataset
@@ -109,10 +110,59 @@ const ColorToneModule = {
       const res = await fetch(this.DATA_URL);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const json = await res.json();
-      this.state.themes = json.themes || [];
-      this.state.questions = json.questions || [];
+      const pokeBase = json.pokeArtBase || 'https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/other/official-artwork/';
+      const rawThemes = json.themes || [];
+      const rawQs = json.questions || [];
+
+      // Hydrate compact question format (supports both compact & full schemas)
+      const questions = rawQs.map(q => {
+        const theme = q.t || q.theme;
+        const isPoke = typeof q.d === 'number' || (theme && theme.startsWith('pk_'));
+        const isBrand = theme === 'brands' || q.mode === 'svg_brand';
+        const mode = q.mode || (isPoke ? 'canvas_recolor' : isBrand ? 'svg_brand' : 'grayscale_img');
+        const recolor = q.recolor || (Array.isArray(q.r) ? {
+          hue: q.r[0],
+          hueTol: q.r[1],
+          satMin: q.r[2],
+          valMin: q.r[3]
+        } : null);
+
+        return {
+          id: q.id,
+          theme,
+          mode,
+          nameZh: q.n || q.nameZh || '',
+          seriesZh: q.s || q.seriesZh || '',
+          partZh: q.p || q.partZh || '代表配色',
+          hintZh: q.hintZh || '',
+          img: q.img || (isPoke && q.d ? `${pokeBase}${q.d}.png` : ''),
+          hex: q.h || q.hex || '#808080',
+          recolor,
+          glyph: q.g || q.glyph || '★',
+          shape: q.sh || q.shape || 'rounded'
+        };
+      });
+
+      // Add a convenient "All Pokémon (1,003)" combined theme right after "全主題大亂鬥"
+      const pokeTotal = questions.filter(q => q.theme && q.theme.startsWith('pk_')).length;
+      const themes = [];
+      rawThemes.forEach((th, idx) => {
+        themes.push(th);
+        if (idx === 0 && pokeTotal > 0) {
+          themes.push({
+            id: 'pk_all',
+            nameZh: '寶可夢・全世代大綜合',
+            icon: '🔴',
+            desc: '第 1～9 世代全圖鑑隨機出題・即時區域上色',
+            count: pokeTotal
+          });
+        }
+      });
+
+      this.state.themes = themes;
+      this.state.questions = questions;
       const map = {};
-      this.state.questions.forEach(q => { map[q.id] = q; });
+      questions.forEach(q => { map[q.id] = q; });
       this.state.questionsById = map;
       this.state.dataLoaded = true;
     } catch (err) {
@@ -259,17 +309,31 @@ const ColorToneModule = {
   },
 
   pickQuestionsForTheme(themeId, count) {
-    let pool = themeId === 'all'
-      ? [...this.state.questions]
-      : this.state.questions.filter(q => q.theme === themeId);
+    let pool;
+    if (themeId === 'all') {
+      pool = [...this.state.questions];
+    } else if (themeId === 'pk_all') {
+      pool = this.state.questions.filter(q => q.theme && q.theme.startsWith('pk_'));
+    } else {
+      pool = this.state.questions.filter(q => q.theme === themeId);
+    }
     if (pool.length === 0) pool = [...this.state.questions];
 
-    // Fisher-Yates shuffle
-    for (let i = pool.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [pool[i], pool[j]] = [pool[j], pool[i]];
+    // Prefer unseen questions first to avoid repeats across back-to-back games
+    let fresh = pool.filter(q => !this._recentQuestionIds.has(q.id));
+    if (fresh.length < count) {
+      this._recentQuestionIds.clear();
+      fresh = [...pool];
     }
-    return pool.slice(0, Math.min(count, pool.length));
+
+    // Fisher-Yates shuffle
+    for (let i = fresh.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [fresh[i], fresh[j]] = [fresh[j], fresh[i]];
+    }
+    const picked = fresh.slice(0, Math.min(count, fresh.length));
+    picked.forEach(q => this._recentQuestionIds.add(q.id));
+    return picked;
   },
 
   // =========================================================================
@@ -1423,7 +1487,7 @@ const ColorToneModule = {
             <p class="text-xs font-extrabold text-indigo-600 dark:text-indigo-400">
               🎯 請調出「${this.escapeHtml(q.partZh)}」的顏色
             </p>
-            <p class="text-[11px] text-slate-400">${this.escapeHtml(q.hintZh || '')}</p>
+            ${q.hintZh ? `<p class="text-[11px] text-slate-400">${this.escapeHtml(q.hintZh)}</p>` : ''}
           </div>
 
           <!-- Visual Display Box -->
