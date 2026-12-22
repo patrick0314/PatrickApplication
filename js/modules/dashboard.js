@@ -81,6 +81,19 @@ const DashboardModule = {
       action: () => App.switchTab('pokecenters')
     },
     {
+      id: 'pokopia',
+      name: 'Pokopia 家具',
+      category: '遊戲攻略',
+      emoji: '🪑',
+      image: 'icons/pokopia_icon.svg',
+      imageSquare: true,
+      desc: '43 屬性交集查詢 · 391 寶可夢喜好推薦（含最新 DLC）',
+      gradient: 'from-emerald-500 via-teal-500 to-cyan-600',
+      shadow: 'shadow-teal-500/25',
+      badgeClass: 'bg-amber-50 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400 border border-amber-200/50 dark:border-amber-900/30',
+      action: () => App.switchTab('pokopia')
+    },
+    {
       id: 'whitelist',
       name: '白名單',
       category: '管理者權限',

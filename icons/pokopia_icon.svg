@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#34d399"/>
+      <stop offset="55%" stop-color="#10b981"/>
+      <stop offset="100%" stop-color="#0d9488"/>
+    </linearGradient>
+    <linearGradient id="roof" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#fbbf24"/>
+      <stop offset="100%" stop-color="#d97706"/>
+    </linearGradient>
+    <linearGradient id="sofa" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#f472b6"/>
+      <stop offset="100%" stop-color="#db2777"/>
+    </linearGradient>
+    <clipPath id="clip">
+      <rect width="128" height="128" rx="28"/>
+    </clipPath>
+  </defs>
+  <g clip-path="url(#clip)">
+    <rect width="128" height="128" fill="url(#bg)"/>
+    <!-- Soft sunbeams / sparkles -->
+    <circle cx="104" cy="24" r="22" fill="#fef08a" opacity="0.22"/>
+    <circle cx="22" cy="108" r="26" fill="#065f46" opacity="0.22"/>
+
+    <!-- Cozy Cottage / Habitat Roof Silhouette -->
+    <path d="M18 54 L64 20 L110 54" fill="none" stroke="#fef3c7" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M22 52 L64 21 L106 52 Z" fill="url(#roof)" stroke="#1e293b" stroke-width="3" stroke-linejoin="round"/>
+
+    <!-- Warm Cottage Room Backdrop -->
+    <rect x="26" y="52" width="76" height="54" rx="10" fill="#fffbeb" stroke="#1e293b" stroke-width="3"/>
+
+    <!-- Cute Leaf / Nature Accent on Top -->
+    <ellipse cx="64" cy="36" rx="9" ry="9" fill="#ffffff" stroke="#1e293b" stroke-width="2.5"/>
+    <path d="M55 36 A9 9 0 0 1 73 36 Z" fill="#ef4444" stroke="#1e293b" stroke-width="2"/>
+    <line x1="55" y1="36" x2="73" y2="36" stroke="#1e293b" stroke-width="2.5"/>
+    <circle cx="64" cy="36" r="3" fill="#ffffff" stroke="#1e293b" stroke-width="2"/>
+
+    <!-- Cute Furniture Sofa inside Room -->
+    <rect x="38" y="66" width="52" height="22" rx="8" fill="url(#sofa)" stroke="#1e293b" stroke-width="2.6"/>
+    <rect x="34" y="76" width="12" height="18" rx="5" fill="#ec4899" stroke="#1e293b" stroke-width="2.4"/>
+    <rect x="82" y="76" width="12" height="18" rx="5" fill="#ec4899" stroke="#1e293b" stroke-width="2.4"/>
+    <rect x="44" y="80" width="40" height="14" rx="4" fill="#fbcfe8" stroke="#1e293b" stroke-width="2.4"/>
+    <!-- Wooden Legs -->
+    <line x1="42" y1="94" x2="42" y2="100" stroke="#78350f" stroke-width="4" stroke-linecap="round"/>
+    <line x1="86" y1="94" x2="86" y2="100" stroke="#78350f" stroke-width="4" stroke-linecap="round"/>
+
+    <!-- Sparkle Stars -->
+    <path d="M24 28 L26 33 L31 35 L26 37 L24 42 L22 37 L17 35 L22 33 Z" fill="#fef08a"/>
+    <path d="M104 28 L105.5 32 L109.5 33.5 L105.5 35 L104 39 L102.5 35 L98.5 33.5 L102.5 32 Z" fill="#fef08a"/>
+  </g>
+</svg>

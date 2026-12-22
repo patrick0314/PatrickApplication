@@ -59,6 +59,13 @@ const App = {
       init: () => PokecentersModule.init()
     },
     {
+      id: 'pokopia',
+      name: 'Pokopia 家具',
+      icon: 'armchair',
+      render: () => PokopiaModule.render(),
+      init: () => PokopiaModule.init()
+    },
+    {
       id: 'whitelist',
       name: '白名單',
       icon: 'shield-check',

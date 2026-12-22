@@ -36,7 +36,8 @@ function getDefaultWhitelist() {
       arthur: { mode: 'public', allowedGoogleIds: [] },
       larp: { mode: 'whitelist', allowedGoogleIds: [] },
       pokelids: { mode: 'whitelist', allowedGoogleIds: [] },
-      pokecenters: { mode: 'whitelist', allowedGoogleIds: [] }
+      pokecenters: { mode: 'whitelist', allowedGoogleIds: [] },
+      pokopia: { mode: 'whitelist', allowedGoogleIds: [] }
     },
     updatedAt: ''
   };

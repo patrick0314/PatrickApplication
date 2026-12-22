@@ -23,6 +23,7 @@ const AuthManager = {
     larp: 'whitelist',
     pokelids: 'whitelist',
     pokecenters: 'whitelist',
+    pokopia: 'whitelist',
     whitelist: 'admin_only'
   },
 
