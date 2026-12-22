@@ -265,38 +265,60 @@ const ColorToneModule = {
     const tRgb = this.hexToRgb(targetHex);
     const gLab = this.rgbToLab(gRgb.r, gRgb.g, gRgb.b);
     const tLab = this.rgbToLab(tRgb.r, tRgb.g, tRgb.b);
-
-    const deltaE = Math.sqrt(
-      Math.pow(gLab.L - tLab.L, 2) +
-      Math.pow(gLab.a - tLab.a, 2) +
-      Math.pow(gLab.b - tLab.b, 2)
-    );
-
-    const score = Math.round(Math.max(0, Math.min(100, 100 * Math.exp(-Math.pow(deltaE / 38, 1.32)))));
-
-    // Friendly HSB comparison feedback
     const gHsb = this.rgbToHsb(gRgb.r, gRgb.g, gRgb.b);
     const tHsb = this.rgbToHsb(tRgb.r, tRgb.g, tRgb.b);
+
+    // 1. Hue difference (shortest arc on 360° color wheel)
     let dh = Math.abs(gHsb.h - tHsb.h);
     if (dh > 180) dh = 360 - dh;
-    const ds = gHsb.s - tHsb.s;
-    const db = gHsb.b - tHsb.b;
 
-    const notes = [];
-    if (dh <= 8) notes.push('色相神準');
-    else if (dh <= 22) notes.push(`色相差 ${dh}°`);
-    else notes.push(`色相偏了 ${dh}°`);
+    // 2. Perceptual Lightness difference (blends CIELAB L* perceptual lightness with HSB Brightness)
+    const dLabL = Math.abs(gLab.L - tLab.L);
+    const dHsbB = Math.abs(gHsb.b - tHsb.b);
+    const dL = 0.65 * dLabL + 0.35 * dHsbB;
 
-    if (Math.abs(ds) <= 8) notes.push('飽和度剛好');
-    else notes.push(ds > 0 ? `偏鮮豔 +${ds}%` : `偏淡 ${ds}%`);
+    // 3. Saturation difference (0..100)
+    const dS = Math.abs(gHsb.s - tHsb.s);
 
-    if (Math.abs(db) <= 8) notes.push('亮度剛好');
-    else notes.push(db > 0 ? `偏亮 +${db}%` : `偏暗 ${db}%`);
+    // Intuitive Weighting: Hue 50% > Brightness 30% > Saturation 20%
+    // (Gracefully shifts Hue weight to Brightness/Saturation if the target color itself is nearly gray/white)
+    const chromaFactor = Math.max(0.25, Math.min(1.0, (tHsb.s - 5) / 20));
+    const wH = Math.round(50 * chromaFactor);
+    const rem = 100 - wH;
+    const wL = Math.round(rem * 0.60);
+    const wS = 100 - wH - wL;
+
+    // Smooth accuracy curves (0..1)
+    const accH = Math.exp(-Math.pow(dh / 37, 1.65));
+    const accL = Math.exp(-Math.pow(dL / 26, 1.55));
+    const accS = Math.exp(-Math.pow(dS / 46, 1.50));
+
+    const pH = Math.round(wH * accH);
+    const pL = Math.round(wL * accL);
+    const pS = Math.round(wS * accS);
+    let score = Math.max(0, Math.min(100, pH + pL + pS));
+
+    // Prevent completely wrong color family (e.g. blue guessed for red) from scoring too high
+    if (chromaFactor > 0.7 && dh > 75) {
+      const wrongHueScale = Math.max(0.62, 1 - (dh - 75) / 250);
+      score = Math.round(score * wrongHueScale);
+    }
+
+    const dsSigned = gHsb.s - tHsb.s;
+    const dbSigned = gHsb.b - tHsb.b;
+
+    const hNote = dh <= 6 ? '神準' : `差 ${dh}°`;
+    const lNote = Math.abs(dbSigned) <= 6 ? '剛好' : (dbSigned > 0 ? `偏亮 +${dbSigned}%` : `偏暗 ${dbSigned}%`);
+    const sNote = Math.abs(dsSigned) <= 8 ? '剛好' : (dsSigned > 0 ? `偏鮮豔 +${dsSigned}%` : `偏淡 ${dsSigned}%`);
 
     return {
       score,
-      deltaE: Number(deltaE.toFixed(1)),
-      feedback: notes.join(' · ')
+      breakdown: {
+        h: { pts: pH, max: wH, note: hNote },
+        l: { pts: pL, max: wL, note: lNote },
+        s: { pts: pS, max: wS, note: sNote }
+      },
+      feedback: `色相 ${pH}/${wH}（${hNote}）· 亮度 ${pL}/${wL}（${lNote}）· 飽和度 ${pS}/${wS}（${sNote}）`
     };
   },
 
@@ -662,7 +684,7 @@ const ColorToneModule = {
       guessHex,
       targetHex: q.hex,
       score: evalRes.score,
-      deltaE: evalRes.deltaE,
+      breakdown: evalRes.breakdown,
       feedback: evalRes.feedback
     });
 
@@ -1110,7 +1132,7 @@ const ColorToneModule = {
       playerName: this.state.myPlayerName,
       hex,
       score: evalRes.score,
-      deltaE: evalRes.deltaE,
+      breakdown: evalRes.breakdown,
       feedback: evalRes.feedback
     });
 
@@ -1984,13 +2006,37 @@ const ColorToneModule = {
                 </div>
               </div>
 
-              <div class="text-center space-y-1">
+              <div class="text-center space-y-2">
                 <div class="text-3xl font-black ${soloLast.score >= 80 ? 'text-emerald-500' : soloLast.score >= 55 ? 'text-amber-500' : 'text-rose-500'}">
                   ${soloLast.score} <span class="text-sm font-bold text-slate-400">/ 100 分</span>
                 </div>
-                <p class="text-[11px] font-bold text-slate-500 dark:text-slate-300">
-                  ${this.escapeHtml(soloLast.feedback)}（ΔE ${soloLast.deltaE}）
-                </p>
+                ${soloLast.breakdown ? `
+                  <div class="grid grid-cols-3 gap-2 pt-1 text-left">
+                    ${[
+                      { key: 'h', label: '🎨 色相', bar: 'bg-indigo-500', data: soloLast.breakdown.h },
+                      { key: 'l', label: '☀️ 亮度', bar: 'bg-amber-500', data: soloLast.breakdown.l },
+                      { key: 's', label: '💧 飽和度', bar: 'bg-teal-500', data: soloLast.breakdown.s }
+                    ].map(row => {
+                      const pct = row.data.max > 0 ? Math.round((row.data.pts / row.data.max) * 100) : 100;
+                      return `
+                        <div class="p-2 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200/70 dark:border-slate-700/70 space-y-1">
+                          <div class="flex items-center justify-between text-[10px] font-extrabold text-slate-600 dark:text-slate-300">
+                            <span>${row.label}</span>
+                            <span class="font-mono text-slate-900 dark:text-white">${row.data.pts}/${row.data.max}</span>
+                          </div>
+                          <div class="w-full h-1.5 rounded-full bg-slate-200 dark:bg-slate-700 overflow-hidden">
+                            <div class="h-full rounded-full ${row.bar}" style="width: ${pct}%;"></div>
+                          </div>
+                          <div class="text-[9px] font-bold text-slate-400 truncate">${this.escapeHtml(row.data.note)}</div>
+                        </div>
+                      `;
+                    }).join('')}
+                  </div>
+                ` : `
+                  <p class="text-[11px] font-bold text-slate-500 dark:text-slate-300">
+                    ${this.escapeHtml(soloLast.feedback)}
+                  </p>
+                `}
               </div>
 
               <button
