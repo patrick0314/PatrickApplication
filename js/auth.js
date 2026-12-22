@@ -20,6 +20,7 @@ const AuthManager = {
     werewolf: 'public',
     codenames: 'public',
     arthur: 'public',
+    colortone: 'public',
     larp: 'whitelist',
     pokelids: 'whitelist',
     pokecenters: 'whitelist',

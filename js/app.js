@@ -38,6 +38,13 @@ const App = {
       init: () => ArthurModule.init()
     },
     {
+      id: 'colortone',
+      name: '色感挑戰',
+      icon: 'palette',
+      render: () => ColorToneModule.render(),
+      init: () => ColorToneModule.init()
+    },
+    {
       id: 'larp',
       name: '劇本殺紀錄',
       icon: 'book-open',

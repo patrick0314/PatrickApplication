@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <defs>
+    <linearGradient id="ctbg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#312e81"/>
+      <stop offset="50%" stop-color="#4c1d95"/>
+      <stop offset="100%" stop-color="#831843"/>
+    </linearGradient>
+    <linearGradient id="wheel" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#f43f5e"/>
+      <stop offset="33%" stop-color="#f59e0b"/>
+      <stop offset="66%" stop-color="#10b981"/>
+      <stop offset="100%" stop-color="#3b82f6"/>
+    </linearGradient>
+    <clipPath id="ctclip">
+      <rect width="128" height="128" rx="28"/>
+    </clipPath>
+  </defs>
+  <g clip-path="url(#ctclip)">
+    <rect width="128" height="128" fill="url(#ctbg)"/>
+    <!-- Subtle glowing aura -->
+    <circle cx="64" cy="64" r="46" fill="url(#wheel)" opacity="0.25"/>
+
+    <!-- Color Wheel Palette Ring -->
+    <path d="M64 20 A44 44 0 0 1 108 64 L84 64 A20 20 0 0 0 64 44 Z" fill="#f43f5e"/>
+    <path d="M108 64 A44 44 0 0 1 64 108 L64 84 A20 20 0 0 0 84 64 Z" fill="#facc15"/>
+    <path d="M64 108 A44 44 0 0 1 20 64 L44 64 A20 20 0 0 0 64 84 Z" fill="#10b981"/>
+    <path d="M20 64 A44 44 0 0 1 64 20 L64 44 A20 20 0 0 0 44 64 Z" fill="#38bdf8"/>
+
+    <!-- Inner Eyedropper / Target Lens -->
+    <circle cx="64" cy="64" r="22" fill="#0f172a" stroke="#ffffff" stroke-width="3.5"/>
+    <circle cx="64" cy="64" r="10" fill="#a855f7"/>
+    <circle cx="60" cy="60" r="3" fill="#ffffff" opacity="0.8"/>
+
+    <!-- Crosshair ticks -->
+    <line x1="64" y1="14" x2="64" y2="26" stroke="#ffffff" stroke-width="3" stroke-linecap="round"/>
+    <line x1="64" y1="102" x2="64" y2="114" stroke="#ffffff" stroke-width="3" stroke-linecap="round"/>
+    <line x1="14" y1="64" x2="26" y2="64" stroke="#ffffff" stroke-width="3" stroke-linecap="round"/>
+    <line x1="102" y1="64" x2="114" y2="64" stroke="#ffffff" stroke-width="3" stroke-linecap="round"/>
+  </g>
+</svg>

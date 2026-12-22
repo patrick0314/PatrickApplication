@@ -45,6 +45,19 @@ const DashboardModule = {
       action: () => App.switchTab('arthur')
     },
     {
+      id: 'colortone',
+      name: '色感挑戰',
+      category: '多人連線',
+      emoji: '🎨',
+      image: 'icons/colortone_icon.svg',
+      imageSquare: true,
+      desc: '單人＆開房 PK · 動漫／寶可夢／品牌調色',
+      gradient: 'from-indigo-900 via-purple-900 to-rose-900',
+      shadow: 'shadow-purple-900/30',
+      badgeClass: 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 border border-indigo-200/50 dark:border-indigo-900/30',
+      action: () => App.switchTab('colortone')
+    },
+    {
       id: 'larp',
       name: '劇本殺紀錄',
       category: '生活紀錄',

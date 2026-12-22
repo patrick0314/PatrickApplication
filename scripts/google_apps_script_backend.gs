@@ -34,6 +34,7 @@ function getDefaultWhitelist() {
       werewolf: { mode: 'public', allowedGoogleIds: [] },
       codenames: { mode: 'public', allowedGoogleIds: [] },
       arthur: { mode: 'public', allowedGoogleIds: [] },
+      colortone: { mode: 'public', allowedGoogleIds: [] },
       larp: { mode: 'whitelist', allowedGoogleIds: [] },
       pokelids: { mode: 'whitelist', allowedGoogleIds: [] },
       pokecenters: { mode: 'whitelist', allowedGoogleIds: [] },
