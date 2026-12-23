@@ -790,12 +790,12 @@ function computeHiddenWordSimilarity(secret, guess) {
   }
 
   var rawCos = cosineSimilarity(vecA, vecB);
-  // Smooth calibrated mapping for gemini-embedding-001 (SEMANTIC_SIMILARITY) on Chinese nouns:
-  // unrelated ~0.52 -> ~5%, weak ~0.64 -> ~28%, strong ~0.78 -> ~64%, near-synonym ~0.90 -> ~95%+
-  var floor = 0.48;
-  var ceil = 0.92;
+  // Empirically calibrated for gemini-embedding-001 (SEMANTIC_SIMILARITY) on zh-TW nouns:
+  // unrelated ~0.77-0.81 -> 4-17%, related ~0.86-0.89 -> 41-58%, strong ~0.92 -> 75%, near-synonym ~0.955+ -> 94-96%+
+  var floor = 0.76;
+  var ceil = 0.965;
   var t = Math.max(0, Math.min(1, (rawCos - floor) / (ceil - floor)));
-  var calibrated = Math.round(Math.pow(t, 1.12) * 995) / 10;
+  var calibrated = Math.round(Math.pow(t, 1.25) * 995) / 10;
   if (calibrated < 0.5) calibrated = 0.5;
   if (calibrated > 99.5) calibrated = 99.5;
 
