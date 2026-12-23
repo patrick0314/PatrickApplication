@@ -364,18 +364,21 @@ const ColorToneModule = {
   },
 
   // =========================================================================
-  // Full-HD Canvas Selective Cut-Out & Live Recoloring (Pokémon + Anime)
-  // Keeps ALL non-target regions in 100% REAL FULL COLOR, and cleanly cuts out
-  // (checkerboard mask) ONLY the target color region until player mixes HSB!
+  // Full-HD Ink-Preserving Tone-LUT Canvas Engine (Inspired by Childhood Palette)
+  // - Keeps ALL non-target regions in 100% authentic full color
+  // - Preserves black comic ink outlines & shadows inside the cut-out region
+  // - Renders crisp diagonal purple-white stripes (#8E59F0 / #FFFFFF) before picking
+  // - Uses 256-entry tone-curve LUT anchored at baseLuma for studio-grade live fill
   // =========================================================================
-  mountQuestionCanvas(q) {
+  mountQuestionCanvas(q, forceTargetCanvasId = null, forceOverrideHex = null) {
     if (!q || q.mode !== 'canvas_recolor') return;
-    const canvas = document.getElementById('colortone-canvas');
+    const canvasId = forceTargetCanvasId || 'colortone-canvas';
+    const canvas = document.getElementById(canvasId);
     if (!canvas) return;
 
     const cached = this._canvasCache[q.id];
     if (cached && cached.ready) {
-      this.paintRecoloredCanvas(canvas, q, cached);
+      this.paintRecoloredCanvas(canvas, q, cached, forceOverrideHex);
       return;
     }
 
@@ -384,7 +387,6 @@ const ColorToneModule = {
       img.crossOrigin = 'anonymous';
     }
     img.onload = () => {
-      // Preserve full native HD resolution (up to 768px) for crisp 4K/Retina sharpness!
       const maxDim = 768;
       const scale = Math.min(maxDim / img.naturalWidth, maxDim / img.naturalHeight, 1);
       const w = Math.max(1, Math.round(img.naturalWidth * scale));
@@ -407,17 +409,26 @@ const ColorToneModule = {
       }
 
       const data = imgData.data;
-      const mask = new Uint8Array(w * h);
+      const totalPx = w * h;
+      const rawMask = new Uint8Array(totalPx);
+      const lumaArr = new Uint8Array(totalPx);
       const rule = q.recolor || { hue: 0, hueTol: 25, satMin: 0.2, valMin: 0.2 };
       const targetRgb = this.hexToRgb(q.hex);
       const targetHsb = this.rgbToHsb(targetRgb.r, targetRgb.g, targetRgb.b);
-      const targetVal = Math.max(0.18, targetHsb.b / 100);
       const isAnime = q.theme === 'anime';
+
+      let lumaSum = 0;
+      let lumaCount = 0;
 
       for (let i = 0, p = 0; i < data.length; i += 4, p++) {
         const a = data[i + 3];
-        if (a < 40) continue;
         const r = data[i], g = data[i + 1], b = data[i + 2];
+        const luma = Math.round(0.299 * r + 0.587 * g + 0.114 * b);
+        lumaArr[p] = luma;
+        if (a < 40) continue;
+
+        // Protect dark comic ink outlines (keep black/charcoal linework 100% intact!)
+        if (luma < 52) continue;
 
         const hsb = this.rgbToHsb(r, g, b);
         let dh = Math.abs(hsb.h - rule.hue);
@@ -425,16 +436,44 @@ const ColorToneModule = {
         const sat = hsb.s / 100;
         const val = hsb.b / 100;
 
-        // Protect natural anime skin tones unless skin tone itself is the target
         if (isAnime && !(rule.hue >= 8 && rule.hue <= 38 && targetHsb.s <= 48 && targetHsb.b >= 58)) {
           if (hsb.h >= 8 && hsb.h <= 38 && sat <= 0.46 && val >= 0.60) continue;
         }
 
-        if (dh <= (rule.hueTol + 8) && sat >= Math.max(0.09, rule.satMin - 0.04) && val >= Math.max(0.12, rule.valMin - 0.04)) {
-          const edge = dh <= rule.hueTol ? 255 : Math.round(255 * (1 - (dh - rule.hueTol) / 8));
-          mask[p] = Math.max(0, Math.min(255, edge));
+        if (dh <= (rule.hueTol + 10) && sat >= Math.max(0.09, rule.satMin - 0.04) && val >= Math.max(0.14, rule.valMin - 0.04)) {
+          let edge = dh <= rule.hueTol ? 255 : Math.round(255 * (1 - (dh - rule.hueTol) / 10));
+          // Feather near dark ink lines (luma 52..82) so outlines stay super sharp without halo!
+          if (luma < 82) {
+            edge = Math.round(edge * ((luma - 52) / 30));
+          }
+          rawMask[p] = Math.max(0, Math.min(255, edge));
+          if (rawMask[p] > 180) {
+            lumaSum += luma;
+            lumaCount++;
+          }
         }
       }
+
+      // Fast 1-pass 3x3 morphological noise filter to remove stray background speckles (keeps edges crisp!)
+      const mask = new Uint8Array(totalPx);
+      for (let y = 1; y < h - 1; y++) {
+        const row = y * w;
+        for (let x = 1; x < w - 1; x++) {
+          const p = row + x;
+          const m = rawMask[p];
+          if (m === 0) continue;
+          let neighbors = 0;
+          if (rawMask[p - 1] > 80) neighbors++;
+          if (rawMask[p + 1] > 80) neighbors++;
+          if (rawMask[p - w] > 80) neighbors++;
+          if (rawMask[p + w] > 80) neighbors++;
+          if (neighbors >= 2) {
+            mask[p] = m;
+          }
+        }
+      }
+
+      const baseLuma = lumaCount > 20 ? Math.max(55, Math.min(220, Math.round(lumaSum / lumaCount))) : 145;
 
       this._canvasCache[q.id] = {
         ready: true,
@@ -442,18 +481,51 @@ const ColorToneModule = {
         h,
         origData: new Uint8ClampedArray(data),
         mask,
-        targetVal
+        lumaArr,
+        baseLuma
       };
 
-      const liveCanvas = document.getElementById('colortone-canvas');
-      if (liveCanvas && this.getCurrentQuestion()?.id === q.id) {
-        this.paintRecoloredCanvas(liveCanvas, q, this._canvasCache[q.id]);
+      // Paint any currently mounted canvases for this question
+      if (this.getCurrentQuestion()?.id === q.id) {
+        const mainC = document.getElementById('colortone-canvas');
+        if (mainC) this.paintRecoloredCanvas(mainC, q, this._canvasCache[q.id], null);
+        const origC = document.getElementById('colortone-reveal-orig');
+        if (origC) this.paintRecoloredCanvas(origC, q, this._canvasCache[q.id], 'ORIGINAL');
+        const guessC = document.getElementById('colortone-reveal-guess');
+        if (guessC) {
+          const gHex = guessC.dataset.guessHex || this.hsbToHex(this.state.guessH, this.state.guessS, this.state.guessB);
+          this.paintRecoloredCanvas(guessC, q, this._canvasCache[q.id], gHex);
+        }
       }
     };
     img.src = q.img;
   },
 
-  paintRecoloredCanvas(canvas, q, cache) {
+  buildToneLut(r, g, b, baseLuma) {
+    const lut = new Uint8Array(256 * 3);
+    const invDark = 1 / Math.max(1, baseLuma);
+    const invLight = 1 / Math.max(1, 255 - baseLuma);
+    for (let k = 0; k < 256; k++) {
+      let rr, gg, bb;
+      if (k <= baseLuma) {
+        const f = k * invDark;
+        rr = r * f;
+        gg = g * f;
+        bb = b * f;
+      } else {
+        const f = (k - baseLuma) * invLight;
+        rr = r + (255 - r) * f;
+        gg = g + (255 - g) * f;
+        bb = b + (255 - b) * f;
+      }
+      lut[k * 3] = Math.max(0, Math.min(255, Math.round(rr)));
+      lut[k * 3 + 1] = Math.max(0, Math.min(255, Math.round(gg)));
+      lut[k * 3 + 2] = Math.max(0, Math.min(255, Math.round(bb)));
+    }
+    return lut;
+  },
+
+  paintRecoloredCanvas(canvas, q, cache, forceOverrideHex = null) {
     if (!canvas || !cache || !cache.ready) return;
     if (canvas.width !== cache.w) canvas.width = cache.w;
     if (canvas.height !== cache.h) canvas.height = cache.h;
@@ -462,17 +534,28 @@ const ColorToneModule = {
     const dst = out.data;
     const src = cache.origData;
 
-    // Reveal phase: render 100% full original artwork!
-    if (this.state.phase === 'reveal') {
+    if (forceOverrideHex === 'ORIGINAL' || (forceOverrideHex === null && this.state.phase === 'reveal')) {
       dst.set(src);
       ctx.putImageData(out, 0, 0);
       return;
     }
 
-    const showUserFill = this.state.hasTouchedSlider && this.state.liveRecolorEnabled;
-    const gRgb = this.hsbToRgb(this.state.guessH, this.state.guessS, this.state.guessB);
+    const showUserFill = forceOverrideHex
+      ? true
+      : (this.state.hasTouchedSlider && this.state.liveRecolorEnabled);
+    const gRgb = forceOverrideHex
+      ? this.hexToRgb(forceOverrideHex)
+      : this.hsbToRgb(this.state.guessH, this.state.guessS, this.state.guessB);
+
     const w = cache.w;
-    const tile = Math.max(8, Math.round(w / 32)); // Crisp checkerboard size scaled to native HD width
+    const lumaArr = cache.lumaArr;
+    const baseLuma = cache.baseLuma;
+    const shadeLut = showUserFill ? this.buildToneLut(gRgb.r, gRgb.g, gRgb.b, baseLuma) : null;
+    // Diagonal purple-and-white stripe cut-out LUTs (preserving shadows & contour depth!)
+    const stripePurpleLut = !showUserFill ? this.buildToneLut(158, 126, 245, baseLuma) : null;
+    const stripeWhiteLut = !showUserFill ? this.buildToneLut(250, 248, 255, baseLuma) : null;
+    const stripePeriod = Math.max(14, Math.round(w / 24));
+    const stripeHalf = Math.round(stripePeriod * 0.44);
 
     for (let i = 0, p = 0; i < src.length; i += 4, p++) {
       const a = src[i + 3];
@@ -480,8 +563,6 @@ const ColorToneModule = {
       if (a < 10) continue;
 
       const m = cache.mask[p];
-
-      // NON-TARGET REGIONS: Always preserve 100% authentic original full colors!
       if (m === 0) {
         dst[i] = src[i];
         dst[i + 1] = src[i + 1];
@@ -490,26 +571,32 @@ const ColorToneModule = {
       }
 
       const alpha = m / 255;
-      if (showUserFill) {
-        // Fill cut-out region LIVE with player's HSB color, preserving authentic lighting & shadows!
-        const origMax = Math.max(src[i], src[i + 1], src[i + 2]) / 255;
-        const shadeRatio = Math.max(0.38, Math.min(1.26, origMax / cache.targetVal));
-        const tr = Math.min(255, gRgb.r * shadeRatio);
-        const tg = Math.min(255, gRgb.g * shadeRatio);
-        const tb = Math.min(255, gRgb.b * shadeRatio);
+      const k3 = lumaArr[p] * 3;
+      let tr, tg, tb;
 
+      if (showUserFill) {
+        tr = shadeLut[k3];
+        tg = shadeLut[k3 + 1];
+        tb = shadeLut[k3 + 2];
+      } else {
+        // Crisp 45-degree diagonal purple & white stripes with preserved ink shading!
+        const x = p % w;
+        const y = (p - x) / w;
+        const isStripe = ((x + y) % stripePeriod) < stripeHalf;
+        const lut = isStripe ? stripePurpleLut : stripeWhiteLut;
+        tr = lut[k3];
+        tg = lut[k3 + 1];
+        tb = lut[k3 + 2];
+      }
+
+      if (m === 255) {
+        dst[i] = tr;
+        dst[i + 1] = tg;
+        dst[i + 2] = tb;
+      } else {
         dst[i] = src[i] * (1 - alpha) + tr * alpha;
         dst[i + 1] = src[i + 1] * (1 - alpha) + tg * alpha;
         dst[i + 2] = src[i + 2] * (1 - alpha) + tb * alpha;
-      } else {
-        // Crisp "Cut-Out" (挖空) checkerboard pattern while preserving subtle contour depth
-        const x = p % w;
-        const y = (p - x) / w;
-        const isDarkCheck = ((Math.floor(x / tile) + Math.floor(y / tile)) & 1) === 1;
-        const checkVal = isDarkCheck ? 203 : 238;
-        dst[i] = src[i] * (1 - alpha) + checkVal * alpha;
-        dst[i + 1] = src[i + 1] * (1 - alpha) + checkVal * alpha;
-        dst[i + 2] = src[i + 2] * (1 - alpha) + checkVal * alpha;
       }
     }
 
@@ -517,8 +604,53 @@ const ColorToneModule = {
   },
 
   // =========================================================================
-  // Live Slider Interactions (Zero Full-DOM Re-render -> 60 FPS Smooth!)
+  // 2D Saturation × Brightness Square + Vertical Rainbow Hue Bar Interactions
   // =========================================================================
+  _activeDragType: null,
+
+  startPickerDrag(type, e) {
+    if (this.state.hasLockedGuess || this.state.phase !== 'guessing') return;
+    e.preventDefault();
+    this._activeDragType = type;
+    if (e.currentTarget && e.currentTarget.setPointerCapture) {
+      try { e.currentTarget.setPointerCapture(e.pointerId); } catch (err) {}
+    }
+    this.updatePickerFromEvent(type, e, e.currentTarget);
+  },
+
+  movePickerDrag(type, e) {
+    if (this._activeDragType !== type) return;
+    if (this.state.hasLockedGuess || this.state.phase !== 'guessing') return;
+    e.preventDefault();
+    this.updatePickerFromEvent(type, e, e.currentTarget);
+  },
+
+  endPickerDrag() {
+    this._activeDragType = null;
+  },
+
+  updatePickerFromEvent(type, e, el) {
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const cx = Math.max(0, Math.min(rect.width, e.clientX - rect.left));
+    const cy = Math.max(0, Math.min(rect.height, e.clientY - rect.top));
+
+    if (type === 'sv') {
+      this.state.guessS = Math.round((cx / rect.width) * 100);
+      this.state.guessB = Math.round((1 - cy / rect.height) * 100);
+    } else if (type === 'hue') {
+      this.state.guessH = Math.min(359, Math.max(0, Math.round((cy / rect.height) * 359)));
+    }
+
+    if (!this.state.hasTouchedSlider) {
+      this.state.hasTouchedSlider = true;
+      this.state.liveRecolorEnabled = true;
+      const btn = document.getElementById('colortone-recolor-toggle');
+      if (btn) btn.textContent = '🎨 填色中（點我看斜紋）';
+    }
+    this.updateLiveColorUI();
+  },
+
   handleSliderChange(channel, val) {
     if (this.state.hasLockedGuess || this.state.phase !== 'guessing') return;
     const num = Number(val);
@@ -530,15 +662,16 @@ const ColorToneModule = {
       this.state.hasTouchedSlider = true;
       this.state.liveRecolorEnabled = true;
       const btn = document.getElementById('colortone-recolor-toggle');
-      if (btn) btn.textContent = '🎨 填色預覽（點我看挖空）';
+      if (btn) btn.textContent = '🎨 填色中（點我看斜紋）';
     }
-
     this.updateLiveColorUI();
   },
 
   updateLiveColorUI() {
     const { guessH: h, guessS: s, guessB: b } = this.state;
-    const hex = this.hsbToHex(h, s, b);
+    const rgb = this.hsbToRgb(h, s, b);
+    const hex = this.rgbToHex(rgb.r, rgb.g, rgb.b);
+    const pureHueHex = this.hsbToHex(h, 100, 100);
 
     const swatch = document.getElementById('colortone-live-swatch');
     if (swatch) swatch.style.backgroundColor = hex;
@@ -546,40 +679,48 @@ const ColorToneModule = {
     const hexLabel = document.getElementById('colortone-live-hex');
     if (hexLabel) hexLabel.textContent = hex;
 
-    const hVal = document.getElementById('colortone-val-h');
-    const sVal = document.getElementById('colortone-val-s');
-    const bVal = document.getElementById('colortone-val-b');
-    if (hVal) hVal.textContent = `${h}°`;
-    if (sVal) sVal.textContent = `${s}%`;
-    if (bVal) bVal.textContent = `${b}%`;
+    const rEl = document.getElementById('colortone-rgb-r');
+    const gEl = document.getElementById('colortone-rgb-g');
+    const bEl = document.getElementById('colortone-rgb-b');
+    if (rEl) rEl.textContent = rgb.r;
+    if (gEl) gEl.textContent = rgb.g;
+    if (bEl) bEl.textContent = rgb.b;
 
-    const sTrack = document.getElementById('colortone-slider-s');
-    if (sTrack) {
-      const s0 = this.hsbToHex(h, 0, b);
-      const s100 = this.hsbToHex(h, 100, b);
-      sTrack.style.background = `linear-gradient(to right, ${s0}, ${s100})`;
+    const svBox = document.getElementById('colortone-sv-box');
+    if (svBox) svBox.style.backgroundColor = pureHueHex;
+
+    const svKnob = document.getElementById('colortone-sv-knob');
+    if (svKnob) {
+      svKnob.style.left = `${s}%`;
+      svKnob.style.top = `${100 - b}%`;
+      svKnob.style.backgroundColor = hex;
     }
-    const bTrack = document.getElementById('colortone-slider-b');
-    if (bTrack) {
-      const b100 = this.hsbToHex(h, s, 100);
-      bTrack.style.background = `linear-gradient(to right, #000000, ${b100})`;
+
+    const hueKnob = document.getElementById('colortone-hue-knob');
+    if (hueKnob) {
+      hueKnob.style.top = `${(h / 359) * 100}%`;
+      hueKnob.style.backgroundColor = pureHueHex;
+    }
+
+    const toggleBtn = document.getElementById('colortone-recolor-toggle');
+    if (toggleBtn) {
+      toggleBtn.textContent = (this.state.hasTouchedSlider && this.state.liveRecolorEnabled)
+        ? '🎨 填色中 · 點我看斜紋'
+        : '✂️ 斜紋挖空 · 拖動調色';
     }
 
     // Update Brand SVG cut-out target elements live
     const showUserFill = this.state.hasTouchedSlider && this.state.liveRecolorEnabled;
-    const brandFillVal = showUserFill ? hex : 'url(#ct-cutout-pat)';
     document.querySelectorAll('.ct-brand-target').forEach(el => {
-      if (el.dataset.targetAttr === 'stroke') {
-        el.setAttribute('stroke', showUserFill ? hex : '#94a3b8');
+      const patId = el.dataset.patId || 'ct-cutout-pat-main';
+      el.setAttribute('fill', showUserFill ? hex : `url(#${patId})`);
+      if (showUserFill) {
+        el.removeAttribute('stroke-dasharray');
+        el.removeAttribute('stroke');
       } else {
-        el.setAttribute('fill', brandFillVal);
-        if (showUserFill) {
-          el.removeAttribute('stroke-dasharray');
-        } else {
-          el.setAttribute('stroke', '#94a3b8');
-          el.setAttribute('stroke-width', '2.5');
-          el.setAttribute('stroke-dasharray', '6 4');
-        }
+        el.setAttribute('stroke', '#6d28d9');
+        el.setAttribute('stroke-width', '2.2');
+        el.setAttribute('stroke-dasharray', '6 4');
       }
     });
 
@@ -591,7 +732,7 @@ const ColorToneModule = {
         const canvas = document.getElementById('colortone-canvas');
         const cache = this._canvasCache[q.id];
         if (canvas && cache && cache.ready) {
-          this.paintRecoloredCanvas(canvas, q, cache);
+          this.paintRecoloredCanvas(canvas, q, cache, null);
         }
       });
     }
@@ -607,8 +748,8 @@ const ColorToneModule = {
     const btn = document.getElementById('colortone-recolor-toggle');
     if (btn) {
       btn.textContent = (this.state.hasTouchedSlider && this.state.liveRecolorEnabled)
-        ? '🎨 填色預覽（點我看挖空）'
-        : '✂️ 挖空區域（點我填色）';
+        ? '🎨 填色中（點我看斜紋）'
+        : '✂️ 斜紋挖空（拖動調色）';
     }
     this.updateLiveColorUI();
   },
@@ -618,9 +759,9 @@ const ColorToneModule = {
   },
 
   resetSliderForNewRound() {
-    this.state.guessH = 180;
-    this.state.guessS = 50;
-    this.state.guessB = 60;
+    this.state.guessH = 262;
+    this.state.guessS = 63;
+    this.state.guessB = 94;
     this.state.hasTouchedSlider = false;
     this.state.liveRecolorEnabled = true;
     this.state.hasLockedGuess = false;
@@ -1477,10 +1618,13 @@ const ColorToneModule = {
   // Every non-target brand color stays 100% authentic; ONLY the target region
   // is cut out (checkerboard pattern) and fills live as the player drags HSB.
   // =========================================================================
-  renderBrandSvgHTML(q, fillHex, isReveal = false) {
-    const showFilled = isReveal || (this.state.hasTouchedSlider && this.state.liveRecolorEnabled);
-    const tFill = isReveal ? q.hex : (showFilled ? fillHex : 'url(#ct-cutout-pat)');
-    const tStrokeAttr = (!isReveal && !showFilled) ? 'stroke="#94a3b8" stroke-width="2.5" stroke-dasharray="6 4"' : '';
+  renderBrandSvgHTML(q, fillHex, isReveal = false, uid = 'main', forceHex = null) {
+    const showFilled = forceHex ? true : (isReveal || (this.state.hasTouchedSlider && this.state.liveRecolorEnabled));
+    const patId = `ct-cutout-pat-${uid}`;
+    const tFill = forceHex ? forceHex : (isReveal ? q.hex : (showFilled ? fillHex : `url(#${patId})`));
+    const tStrokeAttr = (!forceHex && !isReveal && !showFilled)
+      ? `data-pat-id="${patId}" stroke="#6d28d9" stroke-width="2.2" stroke-dasharray="6 4"`
+      : `data-pat-id="${patId}"`;
     const c1 = q.fixedC1 || '#FFFFFF';
     const c2 = q.fixedC2 || '#1E293B';
     const lb = this.escapeHtml(q.brandLabel || q.nameZh);
@@ -1489,10 +1633,9 @@ const ColorToneModule = {
 
     const defs = `
       <defs>
-        <pattern id="ct-cutout-pat" width="12" height="12" patternUnits="userSpaceOnUse">
-          <rect width="12" height="12" fill="#e2e8f0"/>
-          <rect width="6" height="6" fill="#cbd5e1"/>
-          <rect x="6" y="6" width="6" height="6" fill="#cbd5e1"/>
+        <pattern id="${patId}" width="14" height="14" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+          <rect width="14" height="14" fill="#ffffff"/>
+          <rect width="6.5" height="14" fill="#9b72f5"/>
         </pattern>
       </defs>
     `;
@@ -1580,9 +1723,9 @@ const ColorToneModule = {
       `;
     } else if (style === 'pepsi') {
       body = `
-        <clipPath id="pepsi-clip"><circle cx="140" cy="100" r="68"/></clipPath>
+        <clipPath id="pepsi-clip-${uid}"><circle cx="140" cy="100" r="68"/></clipPath>
         <circle cx="140" cy="100" r="72" fill="#ffffff" stroke="#cbd5e1" stroke-width="3"/>
-        <g clip-path="url(#pepsi-clip)">
+        <g clip-path="url(#pepsi-clip-${uid})">
           <rect x="68" y="28" width="144" height="144" fill="#ffffff"/>
           <path d="M68 28 H212 V94 C180 74 115 112 68 88 Z" fill="${c1}"/>
           <path class="ct-brand-target" d="M68 118 C115 138 175 100 212 114 V174 H68 Z" fill="${tFill}" ${tStrokeAttr}/>
@@ -1796,28 +1939,45 @@ const ColorToneModule = {
     `;
   },
 
+  getStageSkyColor(q) {
+    if (!q) return '#fde68a';
+    if (q.theme === 'anime') return '#99f6e4';
+    if (q.theme === 'brands') return '#ddd6fe';
+    return '#fde68a';
+  },
+
   renderPlayView() {
     const q = this.getCurrentQuestion();
     if (!q) return this.renderHomeView();
 
     const isMp = this.state.playMode === 'mp';
     const isReveal = this.state.phase === 'reveal';
-    const liveHex = this.hsbToHex(this.state.guessH, this.state.guessS, this.state.guessB);
-    const s0 = this.hsbToHex(this.state.guessH, 0, this.state.guessB);
-    const s100 = this.hsbToHex(this.state.guessH, 100, this.state.guessB);
-    const b100 = this.hsbToHex(this.state.guessH, this.state.guessS, 100);
-
-    // Mount live Canvas after DOM paints
-    if (q.mode === 'canvas_recolor') {
-      requestAnimationFrame(() => this.mountQuestionCanvas(q));
-    }
+    const liveRgb = this.hsbToRgb(this.state.guessH, this.state.guessS, this.state.guessB);
+    const liveHex = this.rgbToHex(liveRgb.r, liveRgb.g, liveRgb.b);
+    const pureHueHex = this.hsbToHex(this.state.guessH, 100, 100);
+    const skyBg = this.getStageSkyColor(q);
 
     const soloLast = (!isMp && isReveal) ? this.state.soloResults[this.state.soloResults.length - 1] : null;
     const myMpSub = isMp ? this.state.roundSubmissions[this.state.myPlayerId] : null;
     const lockedCount = isMp ? Object.keys(this.state.roundSubmissions).length : 0;
+    const myGuessHexForReveal = !isMp
+      ? (soloLast ? soloLast.guessHex : liveHex)
+      : (myMpSub ? myMpSub.hex : liveHex);
+
+    // Mount live Canvas (or Side-by-Side Reveal Canvases) after DOM paints
+    if (q.mode === 'canvas_recolor') {
+      requestAnimationFrame(() => {
+        if (isReveal) {
+          this.mountQuestionCanvas(q, 'colortone-reveal-orig', 'ORIGINAL');
+          this.mountQuestionCanvas(q, 'colortone-reveal-guess', myGuessHexForReveal);
+        } else {
+          this.mountQuestionCanvas(q, 'colortone-canvas', null);
+        }
+      });
+    }
 
     return `
-      <div class="space-y-3.5 pb-24 fade-in">
+      <div class="space-y-3 pb-24 fade-in overflow-x-hidden">
         <!-- Top Round Status Bar -->
         <div class="flex items-center justify-between pt-0.5">
           <div class="flex items-center gap-2">
@@ -1846,214 +2006,237 @@ const ColorToneModule = {
             </div>
           ` : `
             <span class="text-xs font-extrabold text-slate-500 dark:text-slate-400">
-              累積 ${this.state.soloResults.reduce((a, b) => a + b.score, 0)} 分
+              平均 ${this.state.soloResults.length ? Math.round(this.state.soloResults.reduce((a, b) => a + b.score, 0) / this.state.soloResults.length) : 0} 分
             </span>
           `}
         </div>
 
-        <!-- Question Stage Card -->
-        <div class="p-4 rounded-3xl bg-white dark:bg-slate-800/90 border border-slate-200/80 dark:border-slate-700/80 shadow-sm space-y-3">
-          <!-- Prompt Header -->
-          <div class="text-center space-y-1">
-            <span class="inline-block px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-700/80 text-[10px] font-extrabold text-slate-500 dark:text-slate-300">
-              ${this.escapeHtml(q.seriesZh || '')}
-            </span>
-            <h2 class="text-lg font-black text-slate-900 dark:text-white leading-tight">
-              ${this.escapeHtml(q.nameZh)}
-            </h2>
-            <p class="text-xs font-extrabold text-indigo-600 dark:text-indigo-400">
-              🎯 請調出「${this.escapeHtml(q.partZh)}」的顏色
-            </p>
-            ${q.hintZh ? `<p class="text-[11px] text-slate-400">${this.escapeHtml(q.hintZh)}</p>` : ''}
-          </div>
+        ${!isReveal ? `
+          <!-- Childhood-Palette Inspired Framed White Art Card over Comic Sunburst -->
+          <div
+            class="relative rounded-3xl border-[2.5px] border-[#25243b] shadow-[4px_5px_0_#25243b] p-3 overflow-hidden"
+            style="background: repeating-conic-gradient(from 5deg at 50% 45%, rgba(255,255,255,0.34) 0deg 12deg, transparent 12deg 24deg), ${skyBg};"
+          >
+            <!-- Subtle Comic Sparkles -->
+            <svg class="pointer-events-none absolute inset-0 w-full h-full opacity-90" viewBox="0 0 360 280" preserveAspectRatio="none">
+              <path d="M22 46 L26 56 L36 60 L26 64 L22 74 L18 64 L8 60 L18 56 Z" fill="#fef08a" stroke="#25243b" stroke-width="2"/>
+              <path d="M336 34 L340 46 L352 50 L340 54 L336 66 L332 54 L320 50 L332 46 Z" fill="#ffffff" stroke="#25243b" stroke-width="2"/>
+              <path d="M26 206 L29 214 L37 217 L29 220 L26 228 L23 220 L15 217 L23 214 Z" fill="#ffffff" stroke="#25243b" stroke-width="2"/>
+              <circle cx="334" cy="210" r="6" fill="#f472b6" stroke="#25243b" stroke-width="2"/>
+            </svg>
 
-          <!-- Visual Display Box (Full HD Retina / 4K Vector Stage) -->
-          <div class="relative mx-auto w-full max-w-[320px] h-[240px] rounded-2xl bg-slate-100 dark:bg-slate-900/80 border border-slate-200/60 dark:border-slate-700/60 flex items-center justify-center overflow-hidden p-2">
-            ${q.mode === 'canvas_recolor' ? `
-              <canvas id="colortone-canvas" class="max-w-full max-h-full object-contain rounded-xl"></canvas>
-            ` : q.mode === 'grayscale_img' ? `
-              <img
-                src="${this.escapeHtml(q.img)}"
-                alt="${this.escapeHtml(q.nameZh)}"
-                referrerpolicy="no-referrer"
-                class="w-full h-full object-contain transition-all duration-700 ${isReveal ? '' : 'grayscale contrast-110'}"
-              />
-            ` : `
-              ${this.renderBrandSvgHTML(q, liveHex, isReveal)}
-            `}
+            <!-- Pure White Crisp Art Frame (Zero UI Overlays on Artwork!) -->
+            <div class="relative mx-auto w-full max-w-[296px] h-[238px] rounded-2xl bg-white border-[2.5px] border-[#25243b] shadow-[3px_4px_0_#25243b] flex items-center justify-center overflow-hidden p-2">
+              ${q.mode === 'canvas_recolor' ? `
+                <canvas id="colortone-canvas" class="max-w-full max-h-full object-contain"></canvas>
+              ` : `
+                ${this.renderBrandSvgHTML(q, liveHex, false, 'main')}
+              `}
+            </div>
 
-            ${!isReveal && (q.mode === 'canvas_recolor' || q.mode === 'svg_brand') ? `
+            <!-- Clean Bottom Strip Outside Art Box -->
+            <div class="relative mt-2.5 flex items-center justify-between gap-2 px-1">
+              <span class="px-2.5 py-0.5 rounded-full bg-white/95 border-[1.5px] border-[#25243b] text-[10px] font-black text-[#25243b] shadow-[1px_2px_0_#25243b] truncate max-w-[54%]">
+                ${this.escapeHtml(q.seriesZh || '')}
+              </span>
               <button
                 id="colortone-recolor-toggle"
                 onclick="ColorToneModule.toggleLiveRecolor()"
-                class="absolute bottom-2 right-2 px-2.5 py-1 rounded-lg bg-slate-900/80 text-white text-[10px] font-bold backdrop-blur-sm tap-scale shadow"
+                class="px-2.5 py-0.5 rounded-full bg-[#25243b] text-white text-[10px] font-black tap-scale shadow-[1px_2px_0_rgba(0,0,0,0.25)] shrink-0"
               >
-                ${(this.state.hasTouchedSlider && this.state.liveRecolorEnabled) ? '🎨 填色預覽（點我看挖空）' : '✂️ 挖空區域（滑動即填色）'}
+                ${(this.state.hasTouchedSlider && this.state.liveRecolorEnabled) ? '🎨 填色中 · 點我看斜紋' : '✂️ 斜紋挖空 · 拖動調色'}
               </button>
-            ` : ''}
-
-            ${isReveal ? `
-              <span class="absolute top-2 left-2 px-2 py-0.5 rounded-full bg-emerald-500 text-white text-[10px] font-black shadow">
-                ✨ 原圖正解
-              </span>
-            ` : ''}
+            </div>
           </div>
-        </div>
 
-        ${!isReveal ? `
-          <!-- HSB Color Mixer Controls -->
-          <div class="p-4 rounded-3xl bg-white dark:bg-slate-800/90 border border-slate-200/80 dark:border-slate-700/80 shadow-sm space-y-3.5">
-            <!-- Live Color Preview Bar -->
-            <div class="flex items-center gap-3">
+          <!-- Interactive 2D SV Color Square + Rainbow Hue Bar Picker Card -->
+          <div class="p-4 rounded-3xl bg-white dark:bg-slate-800/95 border-[2.5px] border-[#25243b] dark:border-slate-600 shadow-[4px_5px_0_#25243b] dark:shadow-lg space-y-3">
+            <!-- Prompt Headline (Yellow Highlighter Underline like Childhood Palette!) -->
+            <div class="space-y-0.5">
+              <div class="flex items-center justify-between gap-2">
+                <h2 class="text-base font-black text-slate-900 dark:text-white leading-snug">
+                  <span class="px-1 rounded bg-amber-300/80 dark:bg-amber-400/30 text-slate-900 dark:text-amber-200">${this.escapeHtml(q.partZh)}</span>是什麼顏色？
+                </h2>
+                <span class="text-[11px] font-extrabold text-slate-400 shrink-0">
+                  ${this.escapeHtml(q.nameZh)}
+                </span>
+              </div>
+              <p class="text-[11px] text-slate-400">
+                ${this.state.hasLockedGuess ? '🔒 已鎖定答案，等待其他玩家完成...' : '憑記憶替斜紋區域上色，送出後揭曉原圖比對！'}
+              </p>
+            </div>
+
+            <!-- 2D Saturation/Brightness Square + Vertical Hue Bar -->
+            <div class="flex items-stretch gap-3 pr-1 select-none">
+              <!-- 2D SV Square -->
+              <div
+                id="colortone-sv-box"
+                onpointerdown="ColorToneModule.startPickerDrag('sv', event)"
+                onpointermove="ColorToneModule.movePickerDrag('sv', event)"
+                onpointerup="ColorToneModule.endPickerDrag()"
+                onpointercancel="ColorToneModule.endPickerDrag()"
+                class="relative flex-1 h-[168px] rounded-2xl border-2 border-[#25243b] overflow-hidden cursor-crosshair touch-none shadow-inner"
+                style="background-color: ${pureHueHex}; background-image: linear-gradient(0deg, #000000, transparent), linear-gradient(90deg, #ffffff, transparent);"
+              >
+                <div
+                  id="colortone-sv-knob"
+                  class="pointer-events-none absolute w-6 h-6 -ml-3 -mt-3 rounded-full border-[3px] border-white ring-2 ring-[#25243b] shadow-md"
+                  style="left: ${this.state.guessS}%; top: ${100 - this.state.guessB}%; background-color: ${liveHex};"
+                ></div>
+              </div>
+
+              <!-- Vertical Hue Rainbow Bar -->
+              <div
+                id="colortone-hue-bar"
+                onpointerdown="ColorToneModule.startPickerDrag('hue', event)"
+                onpointermove="ColorToneModule.movePickerDrag('hue', event)"
+                onpointerup="ColorToneModule.endPickerDrag()"
+                onpointercancel="ColorToneModule.endPickerDrag()"
+                class="relative w-8 h-[168px] rounded-full border-2 border-[#25243b] cursor-ns-resize touch-none shrink-0"
+                style="background: linear-gradient(to bottom, #ff0000 0%, #ffff00 17%, #00ff00 33%, #00ffff 50%, #0000ff 67%, #ff00ff 83%, #ff0000 100%);"
+              >
+                <div
+                  id="colortone-hue-knob"
+                  class="pointer-events-none absolute left-1/2 -translate-x-1/2 -mt-2 w-10 h-4 rounded-full border-[2.5px] border-white ring-2 ring-[#25243b] shadow-md"
+                  style="top: ${(this.state.guessH / 359) * 100}%; background-color: ${pureHueHex};"
+                ></div>
+              </div>
+            </div>
+
+            <!-- Live Color Swatch + HEX + R / G / B Readouts -->
+            <div class="flex items-center gap-2">
               <div
                 id="colortone-live-swatch"
-                class="w-16 h-12 rounded-2xl border-2 border-white dark:border-slate-700 shadow-md shrink-0 transition-colors duration-75"
+                class="w-11 h-11 rounded-xl border-2 border-[#25243b] shrink-0 shadow-xs"
                 style="background-color: ${liveHex};"
               ></div>
-              <div class="flex-1 min-w-0">
-                <div class="flex items-center justify-between">
-                  <span class="text-[11px] font-bold text-slate-400">你調出的顏色</span>
-                  <span id="colortone-live-hex" class="text-xs font-mono font-black text-slate-800 dark:text-white">${liveHex}</span>
+              <div class="flex-1 grid grid-cols-5 gap-1.5 text-center">
+                <div class="col-span-2 px-1.5 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-900/80 border border-slate-200 dark:border-slate-700">
+                  <div class="text-[8px] font-bold text-slate-400">HEX</div>
+                  <div id="colortone-live-hex" class="text-[10px] font-mono font-black text-slate-800 dark:text-white">${liveHex}</div>
                 </div>
-                <p class="text-[10px] text-slate-400 mt-0.5">
-                  ${this.state.hasLockedGuess ? '🔒 已鎖定答案，等待其他玩家完成...' : '拖動下方 HSB 滑桿微調色相、飽和度與亮度'}
-                </p>
+                <div class="px-1 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-900/80 border border-slate-200 dark:border-slate-700">
+                  <div class="text-[8px] font-extrabold text-rose-500">R</div>
+                  <div id="colortone-rgb-r" class="text-[11px] font-mono font-black text-slate-800 dark:text-white">${liveRgb.r}</div>
+                </div>
+                <div class="px-1 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-900/80 border border-slate-200 dark:border-slate-700">
+                  <div class="text-[8px] font-extrabold text-emerald-500">G</div>
+                  <div id="colortone-rgb-g" class="text-[11px] font-mono font-black text-slate-800 dark:text-white">${liveRgb.g}</div>
+                </div>
+                <div class="px-1 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-900/80 border border-slate-200 dark:border-slate-700">
+                  <div class="text-[8px] font-extrabold text-blue-500">B</div>
+                  <div id="colortone-rgb-b" class="text-[11px] font-mono font-black text-slate-800 dark:text-white">${liveRgb.b}</div>
+                </div>
               </div>
             </div>
 
-            <!-- H Slider -->
-            <div class="space-y-1">
-              <div class="flex justify-between text-[11px] font-bold">
-                <span class="text-slate-600 dark:text-slate-300">色相 (Hue)</span>
-                <span id="colortone-val-h" class="font-mono text-indigo-600 dark:text-indigo-400">${this.state.guessH}°</span>
-              </div>
-              <input
-                type="range" min="0" max="359" value="${this.state.guessH}"
-                ${this.state.hasLockedGuess ? 'disabled' : ''}
-                oninput="ColorToneModule.handleSliderChange('h', this.value)"
-                class="w-full h-4 rounded-full appearance-none cursor-pointer accent-white border border-slate-300/60 dark:border-slate-600"
-                style="background: linear-gradient(to right, #ff0000, #ffff00, #00ff00, #00ffff, #0000ff, #ff00ff, #ff0000);"
-              />
-            </div>
-
-            <!-- S Slider -->
-            <div class="space-y-1">
-              <div class="flex justify-between text-[11px] font-bold">
-                <span class="text-slate-600 dark:text-slate-300">飽和度 (Saturation)</span>
-                <span id="colortone-val-s" class="font-mono text-indigo-600 dark:text-indigo-400">${this.state.guessS}%</span>
-              </div>
-              <input
-                id="colortone-slider-s"
-                type="range" min="0" max="100" value="${this.state.guessS}"
-                ${this.state.hasLockedGuess ? 'disabled' : ''}
-                oninput="ColorToneModule.handleSliderChange('s', this.value)"
-                class="w-full h-4 rounded-full appearance-none cursor-pointer accent-white border border-slate-300/60 dark:border-slate-600"
-                style="background: linear-gradient(to right, ${s0}, ${s100});"
-              />
-            </div>
-
-            <!-- B Slider -->
-            <div class="space-y-1">
-              <div class="flex justify-between text-[11px] font-bold">
-                <span class="text-slate-600 dark:text-slate-300">亮度 (Brightness)</span>
-                <span id="colortone-val-b" class="font-mono text-indigo-600 dark:text-indigo-400">${this.state.guessB}%</span>
-              </div>
-              <input
-                id="colortone-slider-b"
-                type="range" min="0" max="100" value="${this.state.guessB}"
-                ${this.state.hasLockedGuess ? 'disabled' : ''}
-                oninput="ColorToneModule.handleSliderChange('b', this.value)"
-                class="w-full h-4 rounded-full appearance-none cursor-pointer accent-white border border-slate-300/60 dark:border-slate-600"
-                style="background: linear-gradient(to right, #000000, ${b100});"
-              />
-            </div>
-
-            <!-- Lock / Submit Button -->
+            <!-- Neo-Brutalist Yellow Action Button -->
             ${isMp ? `
               <button
                 onclick="ColorToneModule.lockMpGuess(false)"
                 ${this.state.hasLockedGuess ? 'disabled' : ''}
-                class="tap-scale w-full py-3.5 rounded-2xl font-black text-sm transition ${
+                class="tap-scale w-full py-3.5 rounded-2xl font-black text-sm border-2 border-[#25243b] shadow-[3px_3px_0_#25243b] transition ${
                   this.state.hasLockedGuess
-                    ? 'bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 border border-emerald-500/40'
-                    : 'bg-gradient-to-r from-indigo-600 to-violet-600 text-white shadow-lg shadow-indigo-600/25'
+                    ? 'bg-emerald-400 text-slate-900 opacity-85'
+                    : 'bg-[#ffdc52] hover:bg-[#ffd22b] text-[#25243b]'
                 }"
               >
-                ${this.state.hasLockedGuess ? '🔒 已鎖定！等待其他人完成...' : '🔒 鎖定我的顏色'}
+                ${this.state.hasLockedGuess ? '🔒 已鎖定！等待其他人完成...' : '鎖定答案 →'}
               </button>
             ` : `
               <button
                 onclick="ColorToneModule.submitSoloGuess()"
-                class="tap-scale w-full py-3.5 rounded-2xl bg-gradient-to-r from-indigo-600 to-violet-600 text-white font-black text-sm shadow-lg shadow-indigo-600/25"
+                class="tap-scale w-full py-3.5 rounded-2xl bg-[#ffdc52] hover:bg-[#ffd22b] text-[#25243b] font-black text-sm border-2 border-[#25243b] shadow-[3px_3px_0_#25243b]"
               >
-                ✨ 揭曉答案！
+                送出答案 →
               </button>
             `}
           </div>
         ` : `
-          <!-- Reveal Comparison Panel -->
-          ${!isMp && soloLast ? `
-            <div class="p-4 rounded-3xl bg-white dark:bg-slate-800/90 border border-slate-200/80 dark:border-slate-700/80 shadow-sm space-y-3.5 fade-in">
-              <!-- Side-by-side Split Swatch -->
-              <div class="grid grid-cols-2 rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-700 h-20 shadow-inner">
-                <div class="flex flex-col items-center justify-center p-2 text-center" style="background-color: ${soloLast.guessHex};">
-                  <span class="px-2 py-0.5 rounded-full bg-black/45 text-white text-[10px] font-extrabold backdrop-blur-xs">你的調色</span>
-                  <span class="text-[11px] font-mono font-black text-white drop-shadow mt-1">${soloLast.guessHex}</span>
+          <!-- Side-by-Side Full Artwork Reveal (原圖正解 vs 你的配色!) -->
+          <div class="p-4 rounded-3xl bg-white dark:bg-slate-800/95 border-[2.5px] border-[#25243b] dark:border-slate-600 shadow-[4px_5px_0_#25243b] dark:shadow-lg space-y-3.5 fade-in">
+            <div class="text-center space-y-1">
+              <div class="text-xs font-extrabold text-slate-400">
+                ${this.escapeHtml(q.nameZh)} · ${this.escapeHtml(q.partZh)}
+              </div>
+              ${!isMp && soloLast ? `
+                <div class="text-4xl font-black ${soloLast.score >= 80 ? 'text-emerald-500' : soloLast.score >= 55 ? 'text-amber-500' : 'text-rose-500'}">
+                  ${soloLast.score} <span class="text-sm font-bold text-slate-400">分</span>
                 </div>
-                <div class="flex flex-col items-center justify-center p-2 text-center" style="background-color: ${soloLast.targetHex};">
-                  <span class="px-2 py-0.5 rounded-full bg-black/45 text-white text-[10px] font-extrabold backdrop-blur-xs">原圖正解</span>
-                  <span class="text-[11px] font-mono font-black text-white drop-shadow mt-1">${soloLast.targetHex}</span>
+              ` : ''}
+            </div>
+
+            <!-- Two Crisp Side-by-Side White Framed Artworks -->
+            <div class="grid grid-cols-2 gap-2.5">
+              <!-- Left: Original Ground Truth -->
+              <div class="space-y-1.5">
+                <div class="h-[158px] rounded-2xl bg-white border-2 border-[#25243b] shadow-[2px_3px_0_#25243b] flex items-center justify-center overflow-hidden p-2 relative">
+                  ${q.mode === 'canvas_recolor' ? `
+                    <canvas id="colortone-reveal-orig" class="max-w-full max-h-full object-contain"></canvas>
+                  ` : `
+                    ${this.renderBrandSvgHTML(q, q.hex, true, 'rev-orig', q.hex)}
+                  `}
+                </div>
+                <div class="flex items-center justify-between px-2 py-1 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/70">
+                  <div class="flex items-center gap-1.5">
+                    <span class="w-3.5 h-3.5 rounded-full border border-slate-400 shrink-0" style="background-color: ${q.hex};"></span>
+                    <span class="text-[10px] font-black text-slate-700 dark:text-slate-200">原圖</span>
+                  </div>
+                  <span class="text-[10px] font-mono font-bold text-slate-500">${q.hex}</span>
                 </div>
               </div>
 
-              <div class="text-center space-y-2">
-                <div class="text-3xl font-black ${soloLast.score >= 80 ? 'text-emerald-500' : soloLast.score >= 55 ? 'text-amber-500' : 'text-rose-500'}">
-                  ${soloLast.score} <span class="text-sm font-bold text-slate-400">/ 100 分</span>
+              <!-- Right: Your Painted Artwork -->
+              <div class="space-y-1.5">
+                <div class="h-[158px] rounded-2xl bg-white border-2 border-[#25243b] shadow-[2px_3px_0_#25243b] flex items-center justify-center overflow-hidden p-2 relative">
+                  ${q.mode === 'canvas_recolor' ? `
+                    <canvas id="colortone-reveal-guess" data-guess-hex="${myGuessHexForReveal}" class="max-w-full max-h-full object-contain"></canvas>
+                  ` : `
+                    ${this.renderBrandSvgHTML(q, myGuessHexForReveal, false, 'rev-guess', myGuessHexForReveal)}
+                  `}
                 </div>
-                ${soloLast.breakdown ? `
-                  <div class="grid grid-cols-3 gap-2 pt-1 text-left">
-                    ${[
-                      { key: 'h', label: '🎨 色相', bar: 'bg-indigo-500', data: soloLast.breakdown.h },
-                      { key: 'l', label: '☀️ 亮度', bar: 'bg-amber-500', data: soloLast.breakdown.l },
-                      { key: 's', label: '💧 飽和度', bar: 'bg-teal-500', data: soloLast.breakdown.s }
-                    ].map(row => {
-                      const pct = row.data.max > 0 ? Math.round((row.data.pts / row.data.max) * 100) : 100;
-                      return `
-                        <div class="p-2 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200/70 dark:border-slate-700/70 space-y-1">
-                          <div class="flex items-center justify-between text-[10px] font-extrabold text-slate-600 dark:text-slate-300">
-                            <span>${row.label}</span>
-                            <span class="font-mono text-slate-900 dark:text-white">${row.data.pts}/${row.data.max}</span>
-                          </div>
-                          <div class="w-full h-1.5 rounded-full bg-slate-200 dark:bg-slate-700 overflow-hidden">
-                            <div class="h-full rounded-full ${row.bar}" style="width: ${pct}%;"></div>
-                          </div>
-                          <div class="text-[9px] font-bold text-slate-400 truncate">${this.escapeHtml(row.data.note)}</div>
-                        </div>
-                      `;
-                    }).join('')}
+                <div class="flex items-center justify-between px-2 py-1 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/70">
+                  <div class="flex items-center gap-1.5">
+                    <span class="w-3.5 h-3.5 rounded-full border border-slate-400 shrink-0" style="background-color: ${myGuessHexForReveal};"></span>
+                    <span class="text-[10px] font-black text-slate-700 dark:text-slate-200">你的配色</span>
                   </div>
-                ` : `
-                  <p class="text-[11px] font-bold text-slate-500 dark:text-slate-300">
-                    ${this.escapeHtml(soloLast.feedback)}
-                  </p>
-                `}
+                  <span class="text-[10px] font-mono font-bold text-slate-500">${myGuessHexForReveal}</span>
+                </div>
               </div>
+            </div>
+
+            ${!isMp && soloLast ? `
+              ${soloLast.breakdown ? `
+                <div class="grid grid-cols-3 gap-2 text-left">
+                  ${[
+                    { key: 'h', label: '🎨 色相', bar: 'bg-indigo-500', data: soloLast.breakdown.h },
+                    { key: 'l', label: '☀️ 亮度', bar: 'bg-amber-500', data: soloLast.breakdown.l },
+                    { key: 's', label: '💧 飽和度', bar: 'bg-teal-500', data: soloLast.breakdown.s }
+                  ].map(row => {
+                    const pct = row.data.max > 0 ? Math.round((row.data.pts / row.data.max) * 100) : 100;
+                    return `
+                      <div class="p-2 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200/70 dark:border-slate-700/70 space-y-1">
+                        <div class="flex items-center justify-between text-[10px] font-extrabold text-slate-600 dark:text-slate-300">
+                          <span>${row.label}</span>
+                          <span class="font-mono text-slate-900 dark:text-white">${row.data.pts}/${row.data.max}</span>
+                        </div>
+                        <div class="w-full h-1.5 rounded-full bg-slate-200 dark:bg-slate-700 overflow-hidden">
+                          <div class="h-full rounded-full ${row.bar}" style="width: ${pct}%;"></div>
+                        </div>
+                        <div class="text-[9px] font-bold text-slate-400 truncate">${this.escapeHtml(row.data.note)}</div>
+                      </div>
+                    `;
+                  }).join('')}
+                </div>
+              ` : ''}
 
               <button
                 onclick="ColorToneModule.nextSoloRound()"
-                class="tap-scale w-full py-3.5 rounded-2xl bg-gradient-to-r from-indigo-600 to-violet-600 text-white font-black text-sm shadow-lg shadow-indigo-600/25"
+                class="tap-scale w-full py-3.5 rounded-2xl bg-[#ffdc52] hover:bg-[#ffd22b] text-[#25243b] font-black text-sm border-2 border-[#25243b] shadow-[3px_3px_0_#25243b]"
               >
                 ${this.state.roundIndex + 1 >= this.state.roundQuestions.length ? '🏆 查看最終成績單' : '下一題 →'}
               </button>
-            </div>
-          ` : `
-            <!-- Multiplayer Side-by-Side Reveal Board -->
-            <div class="p-4 rounded-3xl bg-white dark:bg-slate-800/90 border border-slate-200/80 dark:border-slate-700/80 shadow-sm space-y-3 fade-in">
-              <div class="flex items-center justify-between p-3 rounded-2xl border border-slate-200 dark:border-slate-700" style="background-color: ${q.hex};">
-                <span class="px-2.5 py-1 rounded-full bg-black/50 text-white text-xs font-black">🎯 正解色碼</span>
-                <span class="px-2.5 py-1 rounded-full bg-black/50 text-white text-xs font-mono font-black">${q.hex}</span>
-              </div>
-
+            ` : `
               <div class="space-y-2">
                 ${this.renderMpRoundRankingsHTML(q)}
               </div>
@@ -2061,15 +2244,15 @@ const ColorToneModule = {
               ${this.state.isHost ? `
                 <button
                   onclick="ColorToneModule.hostNextMpRound()"
-                  class="tap-scale w-full py-3.5 rounded-2xl bg-gradient-to-r from-indigo-600 to-violet-600 text-white font-black text-sm shadow-lg shadow-indigo-600/25"
+                  class="tap-scale w-full py-3.5 rounded-2xl bg-[#ffdc52] hover:bg-[#ffd22b] text-[#25243b] font-black text-sm border-2 border-[#25243b] shadow-[3px_3px_0_#25243b]"
                 >
                   ${this.state.roundIndex + 1 >= this.state.roundQuestions.length ? '🏆 揭曉總冠軍頒獎台' : '下一題 →'}
                 </button>
               ` : `
                 <p class="text-center text-xs font-bold text-indigo-500 py-2">⏳ 等待房主進入下一題...</p>
               `}
-            </div>
-          `}
+            `}
+          </div>
         `}
       </div>
     `;
