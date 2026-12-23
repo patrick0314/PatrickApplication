@@ -21,6 +21,7 @@ const AuthManager = {
     codenames: 'public',
     arthur: 'public',
     colortone: 'public',
+    hiddenword: 'public',
     larp: 'whitelist',
     pokelids: 'whitelist',
     pokecenters: 'whitelist',

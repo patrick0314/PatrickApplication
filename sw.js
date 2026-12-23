@@ -1,4 +1,4 @@
-const CACHE_NAME = 'my-app-v73';
+const CACHE_NAME = 'my-app-v74';
 const ASSETS_TO_CACHE = [
   './',
   './index.html',
@@ -15,6 +15,8 @@ const ASSETS_TO_CACHE = [
   './js/modules/arthur.js',
   './js/modules/colortone.js',
   './js/data/colortone-data.json',
+  './js/modules/hiddenword.js',
+  './js/data/hiddenword-data.json',
   './js/modules/larp.js',
   './js/modules/pokelids.js',
   './js/data/pokelids-data.json',
@@ -31,6 +33,7 @@ const ASSETS_TO_CACHE = [
   './icons/pokecenter_icon.svg',
   './icons/pokopia_icon.svg',
   './icons/colortone_icon.svg',
+  './icons/hiddenword_icon.svg',
   './icons/roles/card_icon.svg',
   './icons/roles/card_back.svg',
   './icons/roles/werewolf.svg',

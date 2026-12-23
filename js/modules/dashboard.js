@@ -58,6 +58,19 @@ const DashboardModule = {
       action: () => App.switchTab('colortone')
     },
     {
+      id: 'hiddenword',
+      name: '關鍵字猜謎',
+      category: '多人連線',
+      emoji: '😈',
+      image: 'icons/hiddenword_icon.svg',
+      imageSquare: true,
+      desc: '魔鬼的計謀 3 藏詞作戰 · AI 語意相似度 PK',
+      gradient: 'from-slate-900 via-rose-950 to-indigo-950',
+      shadow: 'shadow-rose-950/30',
+      badgeClass: 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 border border-indigo-200/50 dark:border-indigo-900/30',
+      action: () => App.switchTab('hiddenword')
+    },
+    {
       id: 'larp',
       name: '劇本殺紀錄',
       category: '生活紀錄',

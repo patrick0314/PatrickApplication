@@ -45,6 +45,13 @@ const App = {
       init: () => ColorToneModule.init()
     },
     {
+      id: 'hiddenword',
+      name: '關鍵字猜謎',
+      icon: 'brain',
+      render: () => HiddenWordModule.render(),
+      init: () => HiddenWordModule.init()
+    },
+    {
       id: 'larp',
       name: '劇本殺紀錄',
       icon: 'book-open',

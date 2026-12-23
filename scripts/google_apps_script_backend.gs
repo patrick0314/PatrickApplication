@@ -35,6 +35,7 @@ function getDefaultWhitelist() {
       codenames: { mode: 'public', allowedGoogleIds: [] },
       arthur: { mode: 'public', allowedGoogleIds: [] },
       colortone: { mode: 'public', allowedGoogleIds: [] },
+      hiddenword: { mode: 'public', allowedGoogleIds: [] },
       larp: { mode: 'whitelist', allowedGoogleIds: [] },
       pokelids: { mode: 'whitelist', allowedGoogleIds: [] },
       pokecenters: { mode: 'whitelist', allowedGoogleIds: [] },
@@ -135,6 +136,24 @@ function doGet(e) {
         ok: true,
         whitelist: normalizeWhitelistDb(db)
       });
+    }
+
+    if (action === 'hiddenword_ping') {
+      const apiKey = PropertiesService.getScriptProperties().getProperty('GEMINI_API_KEY');
+      if (!apiKey || !String(apiKey).trim()) {
+        return jsonResponse({ ok: false, configured: false, error: '尚未於指令碼屬性設定 GEMINI_API_KEY' });
+      }
+      return jsonResponse({ ok: true, configured: true, engine: 'gemini-embedding-001' });
+    }
+
+    if (action === 'hiddenword_similarity') {
+      const secret = String(params.secret || '').trim();
+      const guess = String(params.guess || '').trim();
+      if (!secret || !guess) {
+        return jsonResponse({ ok: false, error: 'Missing secret or guess word' });
+      }
+      const result = computeHiddenWordSimilarity(secret, guess);
+      return jsonResponse(result);
     }
 
     return jsonResponse({ ok: false, error: 'Unknown GET action: ' + action });
@@ -517,6 +536,17 @@ function doPost(e) {
       return jsonResponse({ ok: true, whitelist: normalized });
     }
 
+    // ---------------- Hidden Word: AI Semantic Similarity (POST) ----------------
+    if (action === 'hiddenword_similarity') {
+      const secret = String(body.secret || '').trim();
+      const guess = String(body.guess || '').trim();
+      if (!secret || !guess) {
+        return jsonResponse({ ok: false, error: 'Missing secret or guess word' });
+      }
+      const result = computeHiddenWordSimilarity(secret, guess);
+      return jsonResponse(result);
+    }
+
     return jsonResponse({ ok: false, error: 'Unknown POST action: ' + action });
   } catch (err) {
     return jsonResponse({ ok: false, error: String(err && err.message ? err.message : err) });
@@ -630,4 +660,149 @@ function trashDriveUrlIfOwned(url, allowedFolder) {
   } catch (e) {
     // Ignore if already deleted or no permission
   }
+}
+
+// ============================================================================
+// Hidden Word (魔鬼的計謀 3 關鍵字猜謎) — Gemini Embedding AI Similarity Engine
+// Reads GEMINI_API_KEY strictly from Script Properties (never exposed to client)
+// ============================================================================
+
+function normalizeWordForMatch(w) {
+  return String(w || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[\s\u3000\-_.,!?，。！？「」『』()（）]/g, '');
+}
+
+function getGeminiEmbeddingBatch(words, apiKey) {
+  const cache = CacheService.getScriptCache();
+  const vectors = {};
+  const missing = [];
+
+  words.forEach(function(w) {
+    const clean = String(w || '').trim();
+    if (!clean || vectors[clean]) return;
+    const cached = cache.get('hw_emb_v1_' + clean);
+    if (cached) {
+      try {
+        vectors[clean] = JSON.parse(cached);
+        return;
+      } catch (e) {}
+    }
+    if (missing.indexOf(clean) === -1) missing.push(clean);
+  });
+
+  if (missing.length > 0) {
+    const models = ['gemini-embedding-001', 'text-embedding-004'];
+    let lastErr = '';
+    let succeeded = false;
+
+    for (var m = 0; m < models.length; m++) {
+      var modelName = models[m];
+      try {
+        var url = 'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':batchEmbedContents?key=' + encodeURIComponent(apiKey);
+        var requests = missing.map(function(txt) {
+          return {
+            model: 'models/' + modelName,
+            taskType: 'SEMANTIC_SIMILARITY',
+            outputDimensionality: 768,
+            content: { parts: [{ text: txt }] }
+          };
+        });
+        var resp = UrlFetchApp.fetch(url, {
+          method: 'post',
+          contentType: 'application/json',
+          payload: JSON.stringify({ requests: requests }),
+          muteHttpExceptions: true
+        });
+        var code = resp.getResponseCode();
+        var bodyText = resp.getContentText();
+        if (code >= 200 && code < 300) {
+          var parsed = JSON.parse(bodyText);
+          var embs = parsed.embeddings || [];
+          if (embs.length === missing.length) {
+            for (var i = 0; i < missing.length; i++) {
+              var vals = embs[i] && embs[i].values ? embs[i].values : null;
+              if (!vals || !vals.length) throw new Error('Empty embedding vector');
+              // Quantize slightly to 4 decimals so 768 floats stay well under CacheService 100KB limit
+              var compact = vals.map(function(v) { return Math.round(v * 10000) / 10000; });
+              vectors[missing[i]] = compact;
+              try {
+                cache.put('hw_emb_v1_' + missing[i], JSON.stringify(compact), 21600);
+              } catch (ce) {}
+            }
+            succeeded = true;
+            break;
+          }
+        }
+        lastErr = 'Gemini HTTP ' + code + ': ' + bodyText.slice(0, 220);
+      } catch (err) {
+        lastErr = String(err && err.message ? err.message : err);
+      }
+    }
+
+    if (!succeeded) {
+      throw new Error(lastErr || 'Gemini Embedding API 呼叫失敗');
+    }
+  }
+
+  return vectors;
+}
+
+function cosineSimilarity(vecA, vecB) {
+  var len = Math.min(vecA.length, vecB.length);
+  var dot = 0, normA = 0, normB = 0;
+  for (var i = 0; i < len; i++) {
+    dot += vecA[i] * vecB[i];
+    normA += vecA[i] * vecA[i];
+    normB += vecB[i] * vecB[i];
+  }
+  if (normA === 0 || normB === 0) return 0;
+  return dot / (Math.sqrt(normA) * Math.sqrt(normB));
+}
+
+function computeHiddenWordSimilarity(secret, guess) {
+  var apiKey = PropertiesService.getScriptProperties().getProperty('GEMINI_API_KEY');
+  if (!apiKey || !String(apiKey).trim()) {
+    return { ok: false, error: '尚未在 Google Apps Script 指令碼屬性中設定 GEMINI_API_KEY' };
+  }
+
+  var normSecret = normalizeWordForMatch(secret);
+  var normGuess = normalizeWordForMatch(guess);
+  if (!normSecret || !normGuess) {
+    return { ok: false, error: '請輸入有效的中文或英文詞彙' };
+  }
+
+  if (normSecret === normGuess) {
+    return {
+      ok: true,
+      exact: true,
+      score: 100,
+      rawCos: 1
+    };
+  }
+
+  var vectors = getGeminiEmbeddingBatch([secret, guess], String(apiKey).trim());
+  var vecA = vectors[secret];
+  var vecB = vectors[guess];
+  if (!vecA || !vecB) {
+    return { ok: false, error: '無法計算詞彙語意向量' };
+  }
+
+  var rawCos = cosineSimilarity(vecA, vecB);
+  // Smooth calibrated mapping for gemini-embedding-001 (SEMANTIC_SIMILARITY) on Chinese nouns:
+  // unrelated ~0.52 -> ~5%, weak ~0.64 -> ~28%, strong ~0.78 -> ~64%, near-synonym ~0.90 -> ~95%+
+  var floor = 0.48;
+  var ceil = 0.92;
+  var t = Math.max(0, Math.min(1, (rawCos - floor) / (ceil - floor)));
+  var calibrated = Math.round(Math.pow(t, 1.12) * 995) / 10;
+  if (calibrated < 0.5) calibrated = 0.5;
+  if (calibrated > 99.5) calibrated = 99.5;
+
+  return {
+    ok: true,
+    exact: false,
+    score: calibrated,
+    rawCos: Math.round(rawCos * 10000) / 10000
+  };
 }
