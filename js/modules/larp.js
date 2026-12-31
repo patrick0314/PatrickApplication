@@ -533,6 +533,10 @@ const LarpModule = {
 
   // Navigation
   switchView(view, scriptId = null, updateHistory = true) {
+    const prevView = this.state.currentView;
+    if (prevView === 'list' && view !== 'list' && window.App && App.getScrollTop) {
+      this._listScrollTop = App.getScrollTop();
+    }
     this.state.currentView = view;
     if (scriptId) this.state.selectedScriptId = scriptId;
     this.state.showAddReviewModal = false;
@@ -574,6 +578,13 @@ const LarpModule = {
     }
 
     this.renderView();
+    if (window.App) {
+      if (view === 'list' && this._listScrollTop > 0) {
+        App.restoreScrollTop(this._listScrollTop);
+      } else {
+        App.scrollToTop(false);
+      }
+    }
   },
 
   // Renders the module container
@@ -862,7 +873,7 @@ const LarpModule = {
       >
         <!-- Poster Thumbnail -->
         <div class="w-20 h-28 rounded-2xl overflow-hidden shrink-0 shadow-md border border-slate-200/50 dark:border-slate-700/50 relative bg-slate-900">
-          <img src="${script.cover}" alt="${script.title}" class="w-full h-full object-cover">
+          <img src="${script.cover}" alt="${this.escapeHtml(script.title || '')}" loading="lazy" decoding="async" onerror="this.onerror=null;this.src='icons/icon-192.png';" class="w-full h-full object-cover">
           ${myPlayed ? `
             <!-- Top-left diagonal corner ribbon: 我玩過 -->
             <div class="absolute top-0 left-0 w-14 h-14 overflow-hidden pointer-events-none z-10 rounded-tl-2xl">
@@ -1058,7 +1069,7 @@ const LarpModule = {
               onclick="LarpModule.openCoverLightbox('${script.id}')"
               class="w-28 h-40 rounded-2xl overflow-hidden shrink-0 shadow-lg border border-slate-200/60 dark:border-slate-700/60 cursor-pointer relative group bg-slate-900"
             >
-              <img src="${script.cover}" alt="${script.title}" class="w-full h-full object-cover">
+              <img src="${script.cover}" alt="${this.escapeHtml(script.title || '')}" loading="lazy" decoding="async" onerror="this.onerror=null;this.src='icons/icon-192.png';" class="w-full h-full object-cover">
               ${this.isPlayed(script) ? `
                 <div class="absolute top-0 left-0 w-16 h-16 overflow-hidden pointer-events-none z-10 rounded-tl-2xl">
                   <div class="absolute top-[9px] left-[-26px] w-[80px] -rotate-45 bg-gradient-to-r from-amber-500 to-orange-500 text-white font-black text-[9px] text-center py-0.5 shadow-md tracking-wider">
@@ -1242,7 +1253,7 @@ const LarpModule = {
         <div class="flex items-center justify-between gap-2">
           <div class="flex items-center space-x-2.5 min-w-0">
             ${rev.userAvatar ? `
-              <img src="${this.escapeHtml(rev.userAvatar)}" alt="" referrerpolicy="no-referrer" class="w-8 h-8 rounded-full object-cover ring-2 ring-emerald-500/40 shadow-sm shrink-0" />
+              <img src="${this.escapeHtml(rev.userAvatar)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" class="w-8 h-8 rounded-full object-cover ring-2 ring-emerald-500/40 shadow-sm shrink-0" />
             ` : `
               <div class="w-8 h-8 rounded-full bg-indigo-600 text-white flex items-center justify-center font-bold text-xs shadow-sm shrink-0">
                 ${this.escapeHtml((rev.userName || 'P').charAt(0).toUpperCase())}
@@ -1342,7 +1353,7 @@ const LarpModule = {
                 onclick="LarpModule.openReviewPhotoLightbox('${this.state.selectedScriptId || ''}', this.querySelector('img').src)"
                 class="w-16 h-16 rounded-xl overflow-hidden shrink-0 border border-slate-200 dark:border-slate-700 cursor-pointer hover:opacity-90 transition shadow-sm"
               >
-                <img src="${photoUrl}" alt="心得打卡照片" class="w-full h-full object-cover">
+                <img src="${photoUrl}" alt="心得打卡照片" loading="lazy" decoding="async" class="w-full h-full object-cover">
               </div>
             `).join('')}
           </div>
@@ -1590,7 +1601,7 @@ const LarpModule = {
               <div id="script-cover-preview-box" class="flex-1">
                 ${this.state.tempScriptCover ? `
                   <div class="relative w-20 h-28 rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-700 shadow-md">
-                    <img src="${this.state.tempScriptCover}" alt="封面預覽" class="w-full h-full object-cover">
+                    <img src="${this.state.tempScriptCover}" alt="封面預覽" loading="lazy" decoding="async" class="w-full h-full object-cover">
                     <button 
                       type="button" 
                       onclick="LarpModule.clearTempCover()"
@@ -1809,7 +1820,7 @@ const LarpModule = {
               <div id="script-cover-preview-box" class="flex-1">
                 ${this.state.tempScriptCover ? `
                   <div class="relative w-20 h-28 rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-700 shadow-md">
-                    <img src="${this.state.tempScriptCover}" alt="封面預覽" class="w-full h-full object-cover">
+                    <img src="${this.state.tempScriptCover}" alt="封面預覽" loading="lazy" decoding="async" class="w-full h-full object-cover">
                     <button 
                       type="button" 
                       onclick="LarpModule.clearTempCover()" 
@@ -2374,7 +2385,7 @@ const LarpModule = {
   renderReviewPhotoThumbnails() {
     return this.state.tempReviewPhotos.map((imgUrl, idx) => `
       <div class="relative w-16 h-16 rounded-2xl overflow-hidden shrink-0 border border-slate-200 dark:border-slate-700 shadow-sm group">
-        <img src="${imgUrl}" alt="照片預覽" class="w-full h-full object-cover">
+        <img src="${imgUrl}" alt="照片預覽" loading="lazy" decoding="async" class="w-full h-full object-cover">
         <button 
           type="button"
           onclick="LarpModule.removeTempPhoto(${idx})"
@@ -2637,7 +2648,7 @@ const LarpModule = {
     if (this.state.tempScriptCover) {
       box.innerHTML = `
         <div class="relative w-20 h-28 rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-700 shadow-md">
-          <img src="${this.state.tempScriptCover}" alt="封面預覽" class="w-full h-full object-cover">
+          <img src="${this.state.tempScriptCover}" alt="封面預覽" loading="lazy" decoding="async" class="w-full h-full object-cover">
           <button 
             type="button" 
             onclick="LarpModule.clearTempCover()"

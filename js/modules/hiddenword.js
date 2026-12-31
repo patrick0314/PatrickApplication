@@ -285,7 +285,7 @@ const HiddenWordModule = {
     this.state.soloBusy = false;
     this.state.currentView = 'solo_play';
     this.renderView();
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    if (window.App) App.scrollToTop(false);
   },
 
   async submitSoloGuess() {
@@ -703,7 +703,7 @@ const HiddenWordModule = {
       this.setupTurnState(0);
       this.state.currentView = 'mp_play';
       this.renderView();
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      if (window.App) App.scrollToTop(false);
       return;
     }
 
@@ -711,7 +711,7 @@ const HiddenWordModule = {
       this.setupTurnState(msg.turnIndex);
       this.state.currentView = 'mp_play';
       this.renderView();
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      if (window.App) App.scrollToTop(false);
       return;
     }
 
@@ -817,7 +817,7 @@ const HiddenWordModule = {
       }
       this.state.currentView = 'mp_result';
       this.renderView();
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      if (window.App) App.scrollToTop(false);
       return;
     }
 

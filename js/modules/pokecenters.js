@@ -531,17 +531,20 @@ const PokecentersModule = {
     this.state.selectedCenterId = null;
     this.updateUrlHash('#pokecenters');
     this.renderView();
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    if (window.App) App.scrollToTop(false);
   },
 
   openDetail(centerId) {
     if (this.state.currentView === 'map') this.destroyMap();
-    if (this.state.currentView !== 'detail') this.state.activeSubTab = this.state.currentView;
+    if (this.state.currentView !== 'detail') {
+      this.state.activeSubTab = this.state.currentView;
+      if (window.App && App.getScrollTop) this._listScrollTop = App.getScrollTop();
+    }
     this.state.selectedCenterId = String(centerId);
     this.state.currentView = 'detail';
     this.updateUrlHash(`#pokecenters/${encodeURIComponent(centerId)}`);
     this.renderView();
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    if (window.App) App.scrollToTop(false);
   },
 
   closeDetail() {
@@ -549,6 +552,9 @@ const PokecentersModule = {
     this.state.selectedCenterId = null;
     this.updateUrlHash('#pokecenters');
     this.renderView();
+    if (this.state.currentView !== 'map' && this._listScrollTop > 0 && window.App) {
+      App.restoreScrollTop(this._listScrollTop);
+    }
   },
 
   focusCenterOnMap(centerId) {
@@ -587,7 +593,7 @@ const PokecentersModule = {
     this.state.selectedCenterId = null;
     this.updateUrlHash('#pokecenters');
     this.renderView();
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    if (window.App) App.scrollToTop(false);
   },
 
   updateUrlHash(targetHash) {

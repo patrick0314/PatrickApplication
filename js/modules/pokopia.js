@@ -148,7 +148,7 @@ const PokopiaModule = {
       this.state.selectedPokemonId = null;
     }
     this.renderView();
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    if (window.App) App.scrollToTop(false);
   },
 
   toggleAttribute(attrId) {
@@ -172,7 +172,7 @@ const PokopiaModule = {
     this.state.attrItemLimit = 36;
     this.state.attrShowLikedPokes = false;
     this.renderView();
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    if (window.App) App.scrollToTop(false);
   },
 
   clearSelectedAttrs() {
@@ -292,17 +292,24 @@ const PokopiaModule = {
 
   openPokemonDetail(pokeId) {
     this.closeItemModal();
+    if (!this.state.selectedPokemonId && window.App && App.getScrollTop) {
+      this._pokeListScrollTop = App.getScrollTop();
+    }
     this.state.activeSubTab = 'by_pokemon';
     this.state.selectedPokemonId = pokeId;
     this.state.pokeRecLimit = 30;
     this.renderView();
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    if (window.App) App.scrollToTop(false);
   },
 
   closePokemonDetail() {
     this.state.selectedPokemonId = null;
     this.renderView();
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    if (this._pokeListScrollTop > 0 && window.App) {
+      App.restoreScrollTop(this._pokeListScrollTop);
+    } else if (window.App) {
+      App.scrollToTop(false);
+    }
   },
 
   setPokeRecScope(scope) {

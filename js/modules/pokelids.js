@@ -582,7 +582,7 @@ const PokelidsModule = {
     this.state.selectedLidId = null;
     this.updateUrlHash('#pokelids');
     this.renderView();
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    if (window.App) App.scrollToTop(false);
   },
 
   openDetail(lidId) {
@@ -591,12 +591,13 @@ const PokelidsModule = {
     }
     if (this.state.currentView !== 'detail') {
       this.state.activeSubTab = this.state.currentView;
+      if (window.App && App.getScrollTop) this._listScrollTop = App.getScrollTop();
     }
     this.state.selectedLidId = String(lidId);
     this.state.currentView = 'detail';
     this.updateUrlHash(`#pokelids/${encodeURIComponent(lidId)}`);
     this.renderView();
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    if (window.App) App.scrollToTop(false);
   },
 
   closeDetail() {
@@ -604,6 +605,9 @@ const PokelidsModule = {
     this.state.selectedLidId = null;
     this.updateUrlHash('#pokelids');
     this.renderView();
+    if (this.state.currentView !== 'map' && this._listScrollTop > 0 && window.App) {
+      App.restoreScrollTop(this._listScrollTop);
+    }
   },
 
   focusLidOnMap(lidId) {
@@ -642,7 +646,7 @@ const PokelidsModule = {
     this.state.selectedLidId = null;
     this.updateUrlHash('#pokelids');
     this.renderView();
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    if (window.App) App.scrollToTop(false);
   },
 
   filterByPokemon(pokemonNameZh) {

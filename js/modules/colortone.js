@@ -807,7 +807,7 @@ const ColorToneModule = {
     this.state.currentView = 'solo_play';
     this.resetSliderForNewRound();
     this.renderView();
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    if (window.App) App.scrollToTop(false);
   },
 
   submitSoloGuess() {
@@ -839,14 +839,14 @@ const ColorToneModule = {
       this.state.phase = 'finished';
       this.state.currentView = 'solo_result';
       this.renderView();
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      if (window.App) App.scrollToTop(false);
       return;
     }
     this.state.roundIndex++;
     this.state.phase = 'guessing';
     this.resetSliderForNewRound();
     this.renderView();
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    if (window.App) App.scrollToTop(false);
   },
 
   copySoloShareText() {
@@ -1170,7 +1170,7 @@ const ColorToneModule = {
       this.resetSliderForNewRound();
       this.startRoundCountdown(msg.roundEndAt || (Date.now() + this.state.roundSeconds * 1000));
       this.renderView();
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      if (window.App) App.scrollToTop(false);
       return;
     }
 
@@ -1182,7 +1182,7 @@ const ColorToneModule = {
       this.resetSliderForNewRound();
       this.startRoundCountdown(msg.roundEndAt || (Date.now() + this.state.roundSeconds * 1000));
       this.renderView();
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      if (window.App) App.scrollToTop(false);
       return;
     }
 
@@ -1242,7 +1242,7 @@ const ColorToneModule = {
       this.state.phase = 'finished';
       this.state.currentView = 'mp_result';
       this.renderView();
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      if (window.App) App.scrollToTop(false);
       return;
     }
 

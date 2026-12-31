@@ -3,7 +3,7 @@
  * Modular Registry, Navigation, Theme, and Notification Management
  */
 const App = {
-  APP_VERSION: 'v84',
+  APP_VERSION: 'v85',
   activeTab: 'dashboard',
   _loadedAssets: {},
   _loadedModules: {},
@@ -172,6 +172,8 @@ const App = {
     if (window.AuthManager) AuthManager.init();
     this.applyTheme();
     this.updateHeader();
+    this.initErrorBoundary();
+    this.initScrollHelpers();
     this.initPwaInstall();
     this.initOfflineMonitor();
     this.registerServiceWorker();
@@ -382,7 +384,7 @@ const App = {
       this._pendingRoute = null;
     }
     this.render();
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    this.scrollToTop(false);
   },
 
   getDisplayName() {
@@ -455,6 +457,78 @@ const App = {
     if (window.MpRoomHelper && ['werewolf', 'codenames', 'arthur', 'colortone', 'hiddenword'].includes(tabId)) {
       MpRoomHelper.releaseWakeLock(tabId);
     }
+  },
+
+  // =========================================================================
+  // Unified Scroll Helpers (#module-content + window) & Back-to-Top Button
+  // =========================================================================
+  getScrollContainer() {
+    return document.getElementById('module-content');
+  },
+
+  getScrollTop() {
+    const main = this.getScrollContainer();
+    return (main && main.scrollTop > 0) ? main.scrollTop : (window.scrollY || 0);
+  },
+
+  scrollToTop(smooth = false) {
+    const main = this.getScrollContainer();
+    const behavior = smooth ? 'smooth' : 'auto';
+    if (main) {
+      try { main.scrollTo({ top: 0, behavior }); } catch (e) { main.scrollTop = 0; }
+    }
+    try { window.scrollTo({ top: 0, behavior }); } catch (e) { window.scrollTo(0, 0); }
+    this.updateBackToTopVisibility();
+  },
+
+  restoreScrollTop(pos = 0) {
+    const y = Math.max(0, Number(pos) || 0);
+    const main = this.getScrollContainer();
+    requestAnimationFrame(() => {
+      if (main) main.scrollTop = y;
+      if (y > 0 && (!main || main.scrollTop === 0)) window.scrollTo(0, y);
+      this.updateBackToTopVisibility();
+    });
+  },
+
+  updateBackToTopVisibility() {
+    const btn = document.getElementById('global-back-to-top');
+    if (!btn) return;
+    const isSubModule = !this.navTabs.includes(this.activeTab);
+    const scrolled = this.getScrollTop() > 380;
+    btn.classList.toggle('hidden', !scrolled);
+    btn.classList.toggle('bottom-20', !isSubModule);
+    btn.classList.toggle('bottom-6', isSubModule);
+  },
+
+  initScrollHelpers() {
+    const onScroll = () => this.updateBackToTopVisibility();
+    const main = this.getScrollContainer();
+    if (main) main.addEventListener('scroll', onScroll, { passive: true });
+    window.addEventListener('scroll', onScroll, { passive: true });
+  },
+
+  // =========================================================================
+  // Lightweight Global Error Boundary (Prevents silent mobile freezes)
+  // =========================================================================
+  initErrorBoundary() {
+    if (this._errorBoundaryBound) return;
+    this._errorBoundaryBound = true;
+    let lastErrorToastAt = 0;
+
+    const notifyGracefully = (err) => {
+      const msg = String((err && (err.message || err.reason?.message || err.reason)) || err || '');
+      if (!msg || /ResizeObserver|Script error|cancelled|AbortError/i.test(msg)) return;
+      console.error('[MyApp Guard]', err);
+      const now = Date.now();
+      if (now - lastErrorToastAt > 6000) {
+        lastErrorToastAt = now;
+        this.showToast('⚠️ 發生暫時性異常，已自動保護畫面', 'error');
+      }
+    };
+
+    window.addEventListener('error', (e) => notifyGracefully(e.error || e.message));
+    window.addEventListener('unhandledrejection', (e) => notifyGracefully(e.reason));
   },
 
   // =========================================================================
@@ -971,7 +1045,7 @@ const App = {
     }
 
     this.render();
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    this.scrollToTop(false);
   },
 
   renderAccessDeniedView(mod) {
@@ -1162,6 +1236,7 @@ const App = {
 
     this.updateHeader();
     this.renderNav();
+    this.updateBackToTopVisibility();
 
     if (window.lucide) {
       lucide.createIcons();
