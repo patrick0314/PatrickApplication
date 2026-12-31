@@ -830,6 +830,7 @@ const ColorToneModule = {
     });
 
     if ('vibrate' in navigator) navigator.vibrate(evalRes.score >= 80 ? [20, 20, 30] : 20);
+    if (window.App && App.sound) App.sound.play(evalRes.score >= 80 ? 'success' : 'reveal');
     this.renderView();
   },
 
@@ -1271,7 +1272,11 @@ const ColorToneModule = {
     this.state.roundEndAt = endAt;
     const tick = () => {
       const rem = Math.max(0, Math.ceil((this.state.roundEndAt - Date.now()) / 1000));
+      const prevRem = this.state.timeLeft;
       this.state.timeLeft = rem;
+      if (rem !== prevRem && rem > 0 && rem <= 3 && window.App && App.sound) {
+        App.sound.play('tick');
+      }
       const el = document.getElementById('colortone-mp-timer');
       if (el) {
         el.textContent = `${rem}s`;

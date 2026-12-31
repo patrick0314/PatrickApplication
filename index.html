@@ -20,14 +20,14 @@
   <link rel="manifest" href="manifest.json">
 
   <!-- Precompiled Static Tailwind CSS & Local Lucide Icons (Zero External CDN!) -->
-  <link rel="stylesheet" href="css/tailwind.min.css?v=80">
-  <script src="js/vendor/lucide.min.js?v=80" defer></script>
+  <link rel="stylesheet" href="css/tailwind.min.css?v=81">
+  <script src="js/vendor/lucide.min.js?v=81" defer></script>
 
   <!-- Google Identity Services (Google Sign-In) -->
   <script src="https://accounts.google.com/gsi/client" async defer></script>
 
   <!-- Custom Mobile Stylesheet -->
-  <link rel="stylesheet" href="css/styles.css?v=80">
+  <link rel="stylesheet" href="css/styles.css?v=81">
 </head>
 <body class="h-full flex flex-col antialiased selection:bg-indigo-500 selection:text-white">
 
@@ -88,6 +88,12 @@
       </div>
     </header>
 
+    <!-- Offline Mode Micro-Banner (Shown automatically when device has no network) -->
+    <div id="pwa-offline-banner" class="hidden px-4 py-1.5 bg-amber-500/95 text-slate-950 text-[11px] font-extrabold text-center flex items-center justify-center gap-1.5 shadow-sm">
+      <span>📡</span>
+      <span>目前為離線模式（快取資料與單人功能仍可使用）</span>
+    </div>
+
     <!-- Main Dynamic Module Container -->
     <main id="module-content" class="flex-1 w-full min-w-0 px-4 pt-3 overflow-y-auto overflow-x-hidden no-scrollbar">
       <!-- Content dynamically rendered by modules -->
@@ -102,11 +108,11 @@
   </div>
 
   <!-- Core Shell Scripts Only (Feature modules, Leaflet, MQTT & QR lazy-load on demand!) -->
-  <script src="js/storage.js?v=80"></script>
-  <script src="js/cloud.js?v=80"></script>
-  <script src="js/auth.js?v=80"></script>
-  <script src="js/modules/dashboard.js?v=80"></script>
-  <script src="js/modules/settings.js?v=80"></script>
-  <script src="js/app.js?v=80"></script>
+  <script src="js/storage.js?v=81"></script>
+  <script src="js/cloud.js?v=81"></script>
+  <script src="js/auth.js?v=81"></script>
+  <script src="js/modules/dashboard.js?v=81"></script>
+  <script src="js/modules/settings.js?v=81"></script>
+  <script src="js/app.js?v=81"></script>
 </body>
 </html>

@@ -325,9 +325,11 @@ const HiddenWordModule = {
       if (res.exact) {
         this.state.soloSolved = true;
         if ('vibrate' in navigator) navigator.vibrate([30, 30, 50]);
+        if (window.App && App.sound) App.sound.play('success');
         App.showToast(`🎉 恭喜！第 ${entry.turn} 步猜中「${this.state.soloSecret}」！`, 'success');
       } else if (entry.score >= 85) {
         if ('vibrate' in navigator) navigator.vibrate(25);
+        if (window.App && App.sound) App.sound.play('tap');
       }
     } catch (err) {
       App.showToast(err.message || 'AI 計算失敗，請檢查 GAS 部署與 API Key', 'error');
@@ -726,7 +728,10 @@ const HiddenWordModule = {
       if (msg.hint.triggeredRedline) {
         this.state.redlineTriggered = true;
         if ('vibrate' in navigator) navigator.vibrate([40, 30, 40]);
+        if (window.App && App.sound) App.sound.play('alert');
         App.showToast(`🚨 突破 ${this.state.redlineThreshold}% 紅線！提示階段強制結束！`, 'error');
+      } else if (window.App && App.sound) {
+        App.sound.play('tap');
       }
       if (msg.enterFinalGuess) {
         this.enterFinalGuessPhase(msg.finalCountdownEnd || (Date.now() + 30000));
@@ -763,8 +768,10 @@ const HiddenWordModule = {
         if (p) p.totalScore = (p.totalScore || 0) + (msg.entry.ptsEarned || 0);
         if (msg.entry.playerId === this.state.myPlayerId) {
           if ('vibrate' in navigator) navigator.vibrate([30, 30, 50]);
+          if (window.App && App.sound) App.sound.play('success');
           App.showToast(`🎉 猜中謎底！獲得 +${msg.entry.ptsEarned} 分！`, 'success');
         } else {
+          if (window.App && App.sound) App.sound.play('reveal');
           App.showToast(`💥 ${msg.entry.playerName} 破譯了謎底（+${msg.entry.ptsEarned} 分）！`, 'info');
         }
       } else if (msg.entry.playerId === this.state.myPlayerId) {
@@ -976,7 +983,11 @@ const HiddenWordModule = {
     this.state.finalCountdownEnd = endAt;
     const tick = () => {
       const rem = Math.max(0, Math.ceil((this.state.finalCountdownEnd - Date.now()) / 1000));
+      const prevRem = this.state.finalTimeLeft;
       this.state.finalTimeLeft = rem;
+      if (rem !== prevRem && rem > 0 && rem <= 3 && window.App && App.sound) {
+        App.sound.play('tick');
+      }
       const el = document.getElementById('hw-final-timer');
       if (el) el.textContent = `${rem}s`;
       if (rem <= 0) {

@@ -7,6 +7,8 @@ const MpRoomHelper = {
   _connStates: {},
   _reconnectHandlers: {},
   _listenersBound: false,
+  _wakeLockSentinel: null,
+  _wakeLockGames: new Set(),
 
   init() {
     if (this._listenersBound) return;
@@ -14,6 +16,10 @@ const MpRoomHelper = {
 
     const triggerReconnect = () => {
       if (document.visibilityState === 'hidden') return;
+      // Re-acquire Screen Wake Lock if still inside an active multiplayer room
+      if (this._wakeLockGames.size > 0) {
+        this._acquireWakeLock();
+      }
       const activeGame = window.App ? App.activeTab : null;
       if (activeGame && typeof this._reconnectHandlers[activeGame] === 'function') {
         try {
@@ -33,6 +39,43 @@ const MpRoomHelper = {
     window.addEventListener('online', () => {
       setTimeout(triggerReconnect, 300);
     });
+  },
+
+  async _acquireWakeLock() {
+    if (!('wakeLock' in navigator) || !navigator.wakeLock || typeof navigator.wakeLock.request !== 'function') return;
+    if (document.visibilityState !== 'visible') return;
+    if (this._wakeLockSentinel && !this._wakeLockSentinel.released) return;
+    try {
+      const sentinel = await navigator.wakeLock.request('screen');
+      this._wakeLockSentinel = sentinel;
+      sentinel.addEventListener('release', () => {
+        if (this._wakeLockSentinel === sentinel) {
+          this._wakeLockSentinel = null;
+        }
+      });
+    } catch (e) {
+      // Silently ignore on low-battery / unsupported browsers
+    }
+  },
+
+  requestWakeLock(gameId) {
+    this.init();
+    if (gameId) this._wakeLockGames.add(gameId);
+    this._acquireWakeLock();
+  },
+
+  async releaseWakeLock(gameId) {
+    if (gameId) {
+      this._wakeLockGames.delete(gameId);
+    } else {
+      this._wakeLockGames.clear();
+    }
+    if (this._wakeLockGames.size === 0 && this._wakeLockSentinel) {
+      try {
+        await this._wakeLockSentinel.release();
+      } catch (e) {}
+      this._wakeLockSentinel = null;
+    }
   },
 
   registerAutoReconnect(gameId, fn) {
@@ -159,7 +202,16 @@ const MpRoomHelper = {
   },
 
   setConnectionState(gameId, status) {
+    const prev = this._connStates[gameId];
     this._connStates[gameId] = status;
+    if (status === 'connected') {
+      this.requestWakeLock(gameId);
+      if (prev !== 'connected' && window.App && App.sound) {
+        App.sound.play('join');
+      }
+    } else if (status === 'offline') {
+      this.releaseWakeLock(gameId);
+    }
     const badge = document.getElementById(`mp-conn-badge-${gameId}`);
     if (!badge) return;
     const meta = this._getStatusMeta(status);

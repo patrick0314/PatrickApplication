@@ -121,38 +121,66 @@ const SettingsModule = {
           </div>
         </div>
 
-        <!-- Appearance Section -->
-        <div class="rounded-3xl bg-white dark:bg-slate-800/90 p-5 border border-slate-100 dark:border-slate-800 shadow-sm space-y-3">
-          <div class="flex items-center space-x-2">
-            <i data-lucide="moon" class="w-4 h-4 text-indigo-500"></i>
-            <h2 class="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">外觀主題</h2>
+        <!-- Appearance & Sound Effects Section -->
+        <div class="rounded-3xl bg-white dark:bg-slate-800/90 p-5 border border-slate-100 dark:border-slate-800 shadow-sm space-y-4">
+          <div class="space-y-3">
+            <div class="flex items-center space-x-2">
+              <i data-lucide="moon" class="w-4 h-4 text-indigo-500"></i>
+              <h2 class="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">外觀主題</h2>
+            </div>
+
+            <div class="grid grid-cols-3 gap-2 pt-1">
+              <button onclick="SettingsModule.setTheme('system')" class="tap-scale flex flex-col items-center p-3 rounded-2xl border text-xs font-medium transition ${
+                settings.theme === 'system' 
+                  ? 'border-indigo-600 bg-indigo-50/50 dark:bg-indigo-950/30 text-indigo-600 dark:text-indigo-400 font-bold' 
+                  : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+              }">
+                <i data-lucide="smartphone" class="w-5 h-5 mb-1.5"></i>
+                跟隨系統
+              </button>
+              <button onclick="SettingsModule.setTheme('light')" class="tap-scale flex flex-col items-center p-3 rounded-2xl border text-xs font-medium transition ${
+                settings.theme === 'light' 
+                  ? 'border-indigo-600 bg-indigo-50/50 dark:bg-indigo-950/30 text-indigo-600 dark:text-indigo-400 font-bold' 
+                  : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+              }">
+                <i data-lucide="sun" class="w-5 h-5 mb-1.5"></i>
+                明亮模式
+              </button>
+              <button onclick="SettingsModule.setTheme('dark')" class="tap-scale flex flex-col items-center p-3 rounded-2xl border text-xs font-medium transition ${
+                settings.theme === 'dark' 
+                  ? 'border-indigo-600 bg-indigo-50/50 dark:bg-indigo-950/30 text-indigo-600 dark:text-indigo-400 font-bold' 
+                  : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+              }">
+                <i data-lucide="moon-star" class="w-5 h-5 mb-1.5"></i>
+                深色模式
+              </button>
+            </div>
           </div>
 
-          <div class="grid grid-cols-3 gap-2 pt-1">
-            <button onclick="SettingsModule.setTheme('system')" class="tap-scale flex flex-col items-center p-3 rounded-2xl border text-xs font-medium transition ${
-              settings.theme === 'system' 
-                ? 'border-indigo-600 bg-indigo-50/50 dark:bg-indigo-950/30 text-indigo-600 dark:text-indigo-400 font-bold' 
-                : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
-            }">
-              <i data-lucide="smartphone" class="w-5 h-5 mb-1.5"></i>
-              跟隨系統
-            </button>
-            <button onclick="SettingsModule.setTheme('light')" class="tap-scale flex flex-col items-center p-3 rounded-2xl border text-xs font-medium transition ${
-              settings.theme === 'light' 
-                ? 'border-indigo-600 bg-indigo-50/50 dark:bg-indigo-950/30 text-indigo-600 dark:text-indigo-400 font-bold' 
-                : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
-            }">
-              <i data-lucide="sun" class="w-5 h-5 mb-1.5"></i>
-              明亮模式
-            </button>
-            <button onclick="SettingsModule.setTheme('dark')" class="tap-scale flex flex-col items-center p-3 rounded-2xl border text-xs font-medium transition ${
-              settings.theme === 'dark' 
-                ? 'border-indigo-600 bg-indigo-50/50 dark:bg-indigo-950/30 text-indigo-600 dark:text-indigo-400 font-bold' 
-                : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
-            }">
-              <i data-lucide="moon-star" class="w-5 h-5 mb-1.5"></i>
-              深色模式
-            </button>
+          <!-- Game Sound Feedback Toggle -->
+          <div class="pt-3 border-t border-slate-100 dark:border-slate-700/60 flex items-center justify-between gap-3">
+            <div class="min-w-0">
+              <div class="text-xs font-bold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
+                <span>🔊</span>
+                <span>遊戲音效回饋</span>
+              </div>
+              <p class="text-[10px] text-slate-400 mt-0.5">進房、倒數、答對與紅線警告提示音（零外部音檔）</p>
+            </div>
+            <div class="flex items-center gap-2 shrink-0">
+              <button
+                onclick="App.sound && App.sound.play('success', true)"
+                class="tap-scale px-2.5 py-1 rounded-xl bg-slate-100 dark:bg-slate-700 text-[10px] font-extrabold text-slate-600 dark:text-slate-200"
+              >
+                試聽
+              </button>
+              <button
+                onclick="SettingsModule.toggleSound()"
+                class="tap-scale w-11 h-6 rounded-full p-0.5 transition-colors ${settings.soundEnabled !== false ? 'bg-indigo-600' : 'bg-slate-300 dark:bg-slate-700'}"
+                aria-label="切換遊戲音效"
+              >
+                <div class="w-5 h-5 rounded-full bg-white shadow transition-transform ${settings.soundEnabled !== false ? 'translate-x-5' : 'translate-x-0'}"></div>
+              </button>
+            </div>
           </div>
         </div>
 
@@ -254,6 +282,16 @@ const SettingsModule = {
       App.updateHeader();
     }
     if (!silent) App.showToast('名稱已更新並同步！', 'success');
+  },
+
+  toggleSound() {
+    const settings = StorageManager.get('settings', {});
+    const next = settings.soundEnabled === false;
+    settings.soundEnabled = next;
+    StorageManager.set('settings', settings);
+    if (next && window.App && App.sound) App.sound.play('tap', true);
+    App.render();
+    App.showToast(next ? '🔊 已開啟遊戲音效' : '🔇 已靜音遊戲音效', 'info');
   },
 
   setTheme(theme) {

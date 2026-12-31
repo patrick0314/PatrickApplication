@@ -539,8 +539,6 @@ const LarpModule = {
       <div id="larp-module-container" class="fade-in pb-20">
         ${this.renderCurrentView()}
       </div>
-      <!-- Lightbox Modal -->
-      ${this.renderLightbox()}
     `;
   },
 
@@ -992,7 +990,7 @@ const LarpModule = {
           <div class="flex space-x-4">
             <!-- Cover Poster (Clickable Lightbox) -->
             <div 
-              onclick="LarpModule.openLightbox('${script.cover}', '${script.title}')"
+              onclick="LarpModule.openCoverLightbox('${script.id}')"
               class="w-28 h-40 rounded-2xl overflow-hidden shrink-0 shadow-lg border border-slate-200/60 dark:border-slate-700/60 cursor-pointer relative group bg-slate-900"
             >
               <img src="${script.cover}" alt="${script.title}" class="w-full h-full object-cover">
@@ -1276,7 +1274,7 @@ const LarpModule = {
           <div class="flex items-center space-x-2 pt-1 overflow-x-auto no-scrollbar">
             ${rev.photos.map((photoUrl, idx) => `
               <div 
-                onclick="LarpModule.openLightbox('${photoUrl}', '${rev.userName} 的遊玩照片')"
+                onclick="LarpModule.openReviewPhotoLightbox('${this.state.selectedScriptId || ''}', this.querySelector('img').src)"
                 class="w-16 h-16 rounded-xl overflow-hidden shrink-0 border border-slate-200 dark:border-slate-700 cursor-pointer hover:opacity-90 transition shadow-sm"
               >
                 <img src="${photoUrl}" alt="心得打卡照片" class="w-full h-full object-cover">
@@ -1900,25 +1898,8 @@ const LarpModule = {
     `;
   },
 
-  // Lightbox Modal for Photo Zooming
   renderLightbox() {
-    if (!this.state.lightboxImage) return '';
-    return `
-      <div 
-        onclick="LarpModule.closeLightbox()"
-        class="fixed inset-0 z-50 flex items-center justify-center bg-black/90 p-4 animate-fade-in backdrop-blur-md cursor-pointer"
-      >
-        <div class="relative max-w-sm max-h-[85vh] flex flex-col items-center">
-          <img 
-            src="${this.state.lightboxImage.url}" 
-            alt="放大照片" 
-            class="max-w-full max-h-[75vh] object-contain rounded-2xl shadow-2xl"
-          >
-          <p class="text-xs text-white/80 font-bold mt-3 text-center">${this.state.lightboxImage.caption || ''}</p>
-          <p class="text-[10px] text-white/50 mt-1">點擊任意處關閉</p>
-        </div>
-      </div>
-    `;
+    return '';
   },
 
   // Logic & Event Handlers
@@ -2099,14 +2080,45 @@ const LarpModule = {
     this.renderView();
   },
 
+  openCoverLightbox(scriptId) {
+    const script = this.state.scripts.find(s => s.id === scriptId);
+    if (!script || !script.cover) return;
+    this.openLightbox(script.cover, script.title || '劇本封面');
+  },
+
+  openReviewPhotoLightbox(scriptId, clickedUrl) {
+    const script = this.state.scripts.find(s => s.id === (scriptId || this.state.selectedScriptId));
+    const gallery = [];
+    if (script && Array.isArray(script.reviews)) {
+      script.reviews.forEach(rev => {
+        (rev.photos || []).forEach(url => {
+          gallery.push({
+            url,
+            caption: [rev.userName ? `${rev.userName} 的遊玩照片` : '遊玩照片', rev.playedDate || ''].filter(Boolean).join(' · ')
+          });
+        });
+      });
+    }
+    const startIdx = gallery.findIndex(item => item.url === clickedUrl);
+    if (window.App && typeof App.openLightbox === 'function') {
+      if (startIdx >= 0) {
+        App.openLightbox(gallery, startIdx);
+      } else {
+        App.openLightbox([{ url: clickedUrl, caption: '遊玩照片' }], 0);
+      }
+    }
+  },
+
   openLightbox(url, caption) {
-    this.state.lightboxImage = { url, caption };
-    this.renderView();
+    if (window.App && typeof App.openLightbox === 'function') {
+      App.openLightbox([{ url, caption: caption || '' }], 0);
+    }
   },
 
   closeLightbox() {
-    this.state.lightboxImage = null;
-    this.renderView();
+    if (window.App && typeof App.closeLightbox === 'function') {
+      App.closeLightbox();
+    }
   },
 
   renderStars(rating) {

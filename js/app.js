@@ -3,7 +3,7 @@
  * Modular Registry, Navigation, Theme, and Notification Management
  */
 const App = {
-  APP_VERSION: 'v80',
+  APP_VERSION: 'v81',
   activeTab: 'dashboard',
   _loadedAssets: {},
   _loadedModules: {},
@@ -171,6 +171,7 @@ const App = {
     this.applyTheme();
     this.updateHeader();
     this.initPwaInstall();
+    this.initOfflineMonitor();
     this.registerServiceWorker();
 
     setInterval(() => this.updateHeader(), 30000);
@@ -184,6 +185,7 @@ const App = {
 
     this.handleInitialRoute();
     this.render();
+    this.scheduleFavoritePrefetch();
 
     window.addEventListener('popstate', () => this.handleRouteUpdate());
     window.addEventListener('hashchange', () => this.handleRouteUpdate());
@@ -434,6 +436,129 @@ const App = {
       ColorToneModule.disconnectRoom(false);
     } else if (tabId === 'hiddenword' && window.HiddenWordModule && typeof HiddenWordModule.disconnectRoom === 'function') {
       HiddenWordModule.disconnectRoom(false);
+    }
+    if (window.MpRoomHelper && ['werewolf', 'codenames', 'arthur', 'colortone', 'hiddenword'].includes(tabId)) {
+      MpRoomHelper.releaseWakeLock(tabId);
+    }
+  },
+
+  // =========================================================================
+  // Offline Mode Indicator Banner
+  // =========================================================================
+  initOfflineMonitor() {
+    const syncBanner = (showRestoredToast = false) => {
+      const banner = document.getElementById('pwa-offline-banner');
+      const isOffline = navigator.onLine === false;
+      if (banner) {
+        banner.classList.toggle('hidden', !isOffline);
+      }
+      if (!isOffline && showRestoredToast) {
+        this.showToast('🌐 已恢復網路連線', 'success');
+      }
+    };
+
+    syncBanner(false);
+    window.addEventListener('offline', () => syncBanner(false));
+    window.addEventListener('online', () => syncBanner(true));
+  },
+
+  // =========================================================================
+  // Idle Prefetch of Favorite Feature Modules (0ms switch after idle!)
+  // =========================================================================
+  scheduleFavoritePrefetch() {
+    if (navigator.onLine === false) return;
+    const conn = navigator.connection || navigator.mozConnection || navigator.webkitConnection;
+    if (conn && (conn.saveData || conn.effectiveType === '2g' || conn.effectiveType === 'slow-2g')) return;
+
+    const runPrefetch = async () => {
+      if (navigator.onLine === false) return;
+      const favs = window.StorageManager ? StorageManager.get('favorites', []) : [];
+      if (!Array.isArray(favs) || favs.length === 0) return;
+
+      const targets = favs
+        .filter(id => this.MODULE_DEPS[id] && !this.isModuleLoaded(id))
+        .filter(id => !window.AuthManager || AuthManager.canAccessFeature(id))
+        .slice(0, 3);
+
+      for (const id of targets) {
+        if (navigator.onLine === false) break;
+        try {
+          await this.loadModule(id);
+        } catch (e) {}
+      }
+    };
+
+    if (typeof window.requestIdleCallback === 'function') {
+      window.requestIdleCallback(() => runPrefetch(), { timeout: 3500 });
+    } else {
+      setTimeout(runPrefetch, 2000);
+    }
+  },
+
+  // =========================================================================
+  // Zero-Asset Web Audio Sound Effects (Great tactile feedback on iOS!)
+  // =========================================================================
+  sound: {
+    _ctx: null,
+
+    isEnabled() {
+      const settings = window.StorageManager ? StorageManager.get('settings', {}) : {};
+      return settings.soundEnabled !== false;
+    },
+
+    getContext() {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return null;
+      if (!this._ctx) {
+        try { this._ctx = new AudioCtx(); } catch (e) { return null; }
+      }
+      if (this._ctx.state === 'suspended') {
+        this._ctx.resume().catch(() => {});
+      }
+      return this._ctx;
+    },
+
+    tone(ctx, freq, startOffset, duration, type = 'sine', gainPeak = 0.08) {
+      const now = ctx.currentTime + startOffset;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, now);
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.exponentialRampToValueAtTime(gainPeak, now + 0.012);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + duration + 0.02);
+    },
+
+    play(kind = 'tap', force = false) {
+      if (!force && !this.isEnabled()) return;
+      const ctx = this.getContext();
+      if (!ctx) return;
+      try {
+        if (kind === 'tap') {
+          this.tone(ctx, 680, 0, 0.045, 'triangle', 0.05);
+        } else if (kind === 'tick') {
+          this.tone(ctx, 920, 0, 0.055, 'sine', 0.07);
+        } else if (kind === 'join') {
+          this.tone(ctx, 523.25, 0, 0.11, 'sine', 0.07);
+          this.tone(ctx, 659.25, 0.09, 0.15, 'sine', 0.08);
+        } else if (kind === 'reveal') {
+          this.tone(ctx, 440, 0, 0.12, 'triangle', 0.06);
+          this.tone(ctx, 554.37, 0.08, 0.14, 'triangle', 0.06);
+          this.tone(ctx, 659.25, 0.16, 0.22, 'sine', 0.07);
+        } else if (kind === 'success') {
+          this.tone(ctx, 523.25, 0, 0.10, 'triangle', 0.07);
+          this.tone(ctx, 659.25, 0.08, 0.10, 'triangle', 0.07);
+          this.tone(ctx, 783.99, 0.16, 0.12, 'triangle', 0.08);
+          this.tone(ctx, 1046.5, 0.25, 0.26, 'sine', 0.08);
+        } else if (kind === 'alert') {
+          this.tone(ctx, 392, 0, 0.14, 'sawtooth', 0.05);
+          this.tone(ctx, 293.66, 0.14, 0.22, 'sawtooth', 0.05);
+        }
+      } catch (e) {}
     }
   },
 
