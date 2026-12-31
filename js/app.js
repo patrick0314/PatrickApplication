@@ -3,7 +3,7 @@
  * Modular Registry, Navigation, Theme, and Notification Management
  */
 const App = {
-  APP_VERSION: 'v81',
+  APP_VERSION: 'v82',
   activeTab: 'dashboard',
   _loadedAssets: {},
   _loadedModules: {},
@@ -907,6 +907,9 @@ const App = {
     }
 
     const isDifferent = this.activeTab !== tabId;
+    if (isDifferent) {
+      this.hideCloudUpdatePill();
+    }
     if (isDifferent && (this.activeTab === 'pokelids' || this.activeTab === 'pokecenters')) {
       this.cleanupModuleOnLeave(this.activeTab);
     }
@@ -989,9 +992,96 @@ const App = {
     `;
   },
 
-  render() {
+  // =========================================================================
+  // Zero-Flash Silent Render & Non-Intrusive Cloud Update Pill
+  // =========================================================================
+  computeSyncSignature(data) {
+    try {
+      return JSON.stringify(data);
+    } catch (e) {
+      return String(Date.now());
+    }
+  },
+
+  isUserBusyInteracting() {
+    const active = document.activeElement;
+    if (active && ['INPUT', 'TEXTAREA', 'SELECT'].includes(active.tagName)) {
+      return true;
+    }
+    if (
+      document.getElementById('global-photo-lightbox') ||
+      document.getElementById('pokelid-checkin-modal') ||
+      document.getElementById('pokecenter-checkin-modal') ||
+      document.querySelector('.modal-overlay')
+    ) {
+      return true;
+    }
+    const main = document.getElementById('module-content');
+    if ((main && main.scrollTop > 120) || window.scrollY > 120) {
+      return true;
+    }
+    return false;
+  },
+
+  renderSilent(fn) {
+    const main = document.getElementById('module-content');
+    const prevMainScroll = main ? main.scrollTop : 0;
+    const prevWinScroll = window.scrollY;
+    if (main) main.classList.add('no-fade');
+    try {
+      if (typeof fn === 'function') {
+        fn();
+      } else {
+        this.render({ silent: true });
+      }
+    } finally {
+      if (main) main.scrollTop = prevMainScroll;
+      if (prevWinScroll > 0) window.scrollTo(0, prevWinScroll);
+      requestAnimationFrame(() => {
+        if (main) main.classList.remove('no-fade');
+      });
+    }
+  },
+
+  showCloudUpdatePill(message, onApply) {
+    this.hideCloudUpdatePill();
+    const pill = document.createElement('div');
+    pill.id = 'global-cloud-update-pill';
+    pill.className = 'fixed top-16 left-1/2 -translate-x-1/2 z-40 flex items-center gap-2 pl-3.5 pr-2 py-1.5 rounded-full bg-indigo-600/95 text-white shadow-xl shadow-indigo-600/30 backdrop-blur-md text-xs font-extrabold max-w-[92vw] fade-in';
+    const safeMsg = String(message || '雲端有新內容，點此刷新').replace(/</g, '&lt;');
+    pill.innerHTML = `
+      <button id="global-cloud-update-apply" class="tap-scale flex items-center gap-1.5 truncate">
+        <span>✨</span>
+        <span class="truncate">${safeMsg}</span>
+      </button>
+      <button onclick="App.hideCloudUpdatePill()" class="tap-scale w-6 h-6 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center text-[10px] shrink-0" title="關閉">
+        ✕
+      </button>
+    `;
+    document.body.appendChild(pill);
+    const applyBtn = document.getElementById('global-cloud-update-apply');
+    if (applyBtn) {
+      applyBtn.onclick = () => {
+        this.hideCloudUpdatePill();
+        if (typeof onApply === 'function') onApply();
+      };
+    }
+  },
+
+  hideCloudUpdatePill() {
+    const existing = document.getElementById('global-cloud-update-pill');
+    if (existing) existing.remove();
+  },
+
+  render(opts = {}) {
     const container = document.getElementById('module-content');
     const currentModule = this.modules.find(m => m.id === this.activeTab) || this.modules[0];
+    const isSilent = !!(opts && opts.silent);
+    const prevScroll = (isSilent && container) ? container.scrollTop : 0;
+
+    if (isSilent && container) {
+      container.classList.add('no-fade');
+    }
 
     if (container) {
       if (window.AuthManager && !AuthManager.canAccessFeature(currentModule.id)) {
@@ -1019,6 +1109,11 @@ const App = {
       } else {
         container.innerHTML = currentModule.render();
       }
+    }
+
+    if (isSilent && container) {
+      container.scrollTop = prevScroll;
+      requestAnimationFrame(() => container.classList.remove('no-fade'));
     }
 
     this.updateHeader();

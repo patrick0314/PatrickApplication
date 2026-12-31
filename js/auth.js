@@ -450,6 +450,9 @@ const AuthManager = {
   async fetchWhitelist(forceToast = false) {
     if (this.state.syncingWhitelist) return this.getWhitelist();
     this.state.syncingWhitelist = true;
+    const beforeSig = JSON.stringify((this.state.whitelist && this.state.whitelist.features) || {});
+    const wasLoaded = this.state.whitelistLoaded;
+    const prevCanAccess = window.App ? this.canAccessFeature(App.activeTab) : true;
     try {
       const res = await CloudStorage.get('whitelist_get');
       if (res && res.whitelist) {
@@ -457,10 +460,14 @@ const AuthManager = {
         this.saveLocalWhitelist();
       }
       this.state.whitelistLoaded = true;
+      const afterSig = JSON.stringify((this.state.whitelist && this.state.whitelist.features) || {});
+      const nextCanAccess = window.App ? this.canAccessFeature(App.activeTab) : true;
+      const changed = (afterSig !== beforeSig) || (prevCanAccess !== nextCanAccess);
+
       window.dispatchEvent(new CustomEvent('myapp:whitelist-updated'));
-      if (window.App) {
-        if (App.activeTab === 'dashboard' || App.activeTab === 'whitelist' || !this.canAccessFeature(App.activeTab)) {
-          App.render();
+      if (window.App && (changed || (!wasLoaded && !nextCanAccess) || (App.activeTab === 'whitelist' && forceToast))) {
+        if (App.activeTab === 'dashboard' || App.activeTab === 'whitelist' || !nextCanAccess || !prevCanAccess) {
+          App.render({ silent: true });
         }
       }
       if (forceToast) {
@@ -470,7 +477,7 @@ const AuthManager = {
       console.warn('[Auth] Failed to fetch whitelist:', err);
       this.state.whitelistLoaded = true;
       if (window.App && !this.canAccessFeature(App.activeTab)) {
-        App.render();
+        App.render({ silent: true });
       }
       if (forceToast) {
         const isNeedUpdate = err.isNeedsDeploy || (err.message && err.message.includes('Unknown'));

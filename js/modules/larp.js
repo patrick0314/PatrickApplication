@@ -362,10 +362,36 @@ const LarpModule = {
     };
   },
 
+  getSyncBtnClass() {
+    if (this.state.syncStatus === 'syncing') {
+      return 'tap-scale px-2 py-1 rounded-xl text-[10px] font-bold flex items-center space-x-1 transition bg-blue-100 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300';
+    }
+    if (this.state.syncStatus === 'error') {
+      return 'tap-scale px-2 py-1 rounded-xl text-[10px] font-bold flex items-center space-x-1 transition bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300';
+    }
+    return 'tap-scale px-2 py-1 rounded-xl text-[10px] font-bold flex items-center space-x-1 transition bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-400 border border-emerald-200/50 dark:border-emerald-900/40';
+  },
+
+  renderSyncBtnInnerHTML() {
+    const icon = this.state.syncStatus === 'syncing' ? 'refresh-cw' : (this.state.syncStatus === 'error' ? 'cloud-off' : 'cloud');
+    const spin = this.state.syncStatus === 'syncing' ? 'animate-spin text-blue-500' : '';
+    const label = this.state.syncStatus === 'syncing' ? '同步中' : (this.state.syncStatus === 'error' ? '離線' : '雲端連線');
+    return `<i data-lucide="${icon}" class="w-3 h-3 ${spin}"></i><span>${label}</span>`;
+  },
+
+  updateSyncBadgeDOM() {
+    const btn = document.getElementById('larp-sync-btn');
+    if (!btn) return;
+    btn.className = this.getSyncBtnClass();
+    btn.innerHTML = this.renderSyncBtnInnerHTML();
+    if (window.lucide) lucide.createIcons();
+  },
+
   async syncWithCloud(isManual = false) {
     if (this.state.syncStatus === 'syncing') return;
+    const beforeSig = window.App ? App.computeSyncSignature(this.state.scripts) : '';
     this.state.syncStatus = 'syncing';
-    this.renderView();
+    this.updateSyncBadgeDOM();
 
     try {
       // 1. Fetch remote scripts & reviews from Google Drive (via Apps Script)
@@ -393,7 +419,10 @@ const LarpModule = {
         this.processRemoteData(imported.scripts || [], imported.reviews || []);
         this.state.syncStatus = 'synced';
         this.state.lastSyncedAt = new Date();
-        this.renderView();
+        this.updateSyncBadgeDOM();
+        if (window.App && App.activeTab === 'larp') {
+          App.renderSilent(() => this.renderView());
+        }
         App.showToast(`📦 已自動將 ${imported.importedScripts || localScriptRows.length} 個劇本與 ${imported.importedReviews || localReviewRows.length} 則心得備份至 Google Drive！`, 'success');
         return;
       }
@@ -402,17 +431,32 @@ const LarpModule = {
         this.processRemoteData(remoteScripts, remoteReviews);
       }
 
+      const afterSig = window.App ? App.computeSyncSignature(this.state.scripts) : '';
+      const hasChanges = !beforeSig || (afterSig !== beforeSig);
+
       this.state.syncStatus = 'synced';
       this.state.lastSyncedAt = new Date();
-      this.renderView();
+      this.updateSyncBadgeDOM();
+
+      if (hasChanges && window.App && App.activeTab === 'larp') {
+        const isEditing = this.state.currentView === 'create' || this.state.currentView === 'edit' || this.state.showAddReviewModal;
+        const isBusyReading = !isManual && (isEditing || this.state.currentView === 'detail' || App.isUserBusyInteracting());
+        if (isBusyReading) {
+          App.showCloudUpdatePill('劇本殺有最新雲端更新，點此刷新', () => {
+            App.renderSilent(() => this.renderView());
+          });
+        } else {
+          App.renderSilent(() => this.renderView());
+        }
+      }
 
       if (isManual) {
-        App.showToast('✅ Google Drive 雲端資料同步完成！', 'success');
+        App.showToast(hasChanges ? '✅ Google Drive 劇本資料已更新！' : '✅ 已是最新雲端資料', 'success');
       }
     } catch (err) {
       console.warn('[LARP Sync] Google Drive sync error:', err);
       this.state.syncStatus = 'error';
-      this.renderView();
+      this.updateSyncBadgeDOM();
       if (isManual) {
         const msg = err.isNeedsDeploy
           ? '請先於 Google Apps Script 貼上程式碼並重新部署新版本'
@@ -577,18 +621,12 @@ const LarpModule = {
           <div class="flex items-center space-x-1.5">
             <!-- Cloud Sync Status Button -->
             <button 
+              id="larp-sync-btn"
               onclick="LarpModule.syncWithCloud(true)" 
-              class="tap-scale px-2 py-1 rounded-xl text-[10px] font-bold flex items-center space-x-1 transition ${
-                this.state.syncStatus === 'syncing' 
-                  ? 'bg-blue-100 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300' 
-                  : this.state.syncStatus === 'error'
-                  ? 'bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300'
-                  : 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-400 border border-emerald-200/50 dark:border-emerald-900/40'
-              }"
+              class="${this.getSyncBtnClass()}"
               title="點擊同步雲端資料庫"
             >
-              <i data-lucide="${this.state.syncStatus === 'syncing' ? 'refresh-cw' : (this.state.syncStatus === 'error' ? 'cloud-off' : 'cloud')}" class="w-3 h-3 ${this.state.syncStatus === 'syncing' ? 'animate-spin text-blue-500' : ''}"></i>
-              <span>${this.state.syncStatus === 'syncing' ? '同步中' : (this.state.syncStatus === 'error' ? '離線' : '雲端連線')}</span>
+              ${this.renderSyncBtnInnerHTML()}
             </button>
 
             <!-- Create Script Button (Visible ONLY to authorized admin Patrick) -->

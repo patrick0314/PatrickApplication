@@ -66,6 +66,14 @@ input, textarea {
   animation: fadeIn 0.22s ease-out forwards;
 }
 
+/* Suppress fade-in animation during background silent data syncs (zero-flash!) */
+.no-fade .fade-in,
+.no-fade.fade-in {
+  animation: none !important;
+  opacity: 1 !important;
+  transform: none !important;
+}
+
 @keyframes fadeIn {
   from {
     opacity: 0;

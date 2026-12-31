@@ -250,20 +250,31 @@ const PokecentersModule = {
         remoteRows = Array.isArray(bulkRes.records) ? bulkRes.records : [];
       }
 
-      this.state.records = remoteRows.map(r => this.mapRowToRecord(r));
+      const beforeSig = window.App ? App.computeSyncSignature(this.state.records) : '';
+      const remoteRecords = remoteRows.map(r => this.mapRowToRecord(r));
+      const afterSig = window.App ? App.computeSyncSignature(remoteRecords) : '';
+      const hasChanges = !beforeSig || (afterSig !== beforeSig);
+
+      this.state.records = remoteRecords;
       this.saveLocalRecords();
       this.state.syncStatus = 'synced';
 
       if (isManual) {
-        App.showToast('✅ Google Drive 寶可夢中心紀錄同步完成！', 'success');
+        App.showToast(hasChanges ? '✅ Google Drive 寶可夢中心紀錄已更新！' : '✅ 已是最新門市紀錄', 'success');
       }
       if (App.activeTab === 'pokecenters') {
         this.updateSyncBadgeDOM();
-        if (this.state.currentView === 'map') {
-          this.refreshMapMarkers(false);
-          this.renderMapPreviewDOM();
-        } else {
-          this.renderView();
+        if (hasChanges) {
+          if (this.state.currentView === 'map') {
+            this.refreshMapMarkers(false);
+            this.renderMapPreviewDOM();
+          } else if (!isManual && (this.state.currentView === 'detail' || App.isUserBusyInteracting())) {
+            App.showCloudUpdatePill('寶可夢中心紀錄有新更新，點此刷新', () => {
+              App.renderSilent(() => this.renderView());
+            });
+          } else {
+            App.renderSilent(() => this.renderView());
+          }
         }
       }
     } catch (err) {

@@ -253,21 +253,31 @@ const PokelidsModule = {
         remoteRows = Array.isArray(bulkRes.records) ? bulkRes.records : [];
       }
 
+      const beforeSig = window.App ? App.computeSyncSignature(this.state.records) : '';
       const remoteRecords = remoteRows.map(r => this.mapRowToRecord(r));
+      const afterSig = window.App ? App.computeSyncSignature(remoteRecords) : '';
+      const hasChanges = !beforeSig || (afterSig !== beforeSig);
+
       this.state.records = remoteRecords;
       this.saveLocalRecords();
       this.state.syncStatus = 'synced';
 
       if (isManual) {
-        App.showToast('✅ Google Drive 井蓋紀錄同步完成！', 'success');
+        App.showToast(hasChanges ? '✅ Google Drive 井蓋紀錄已更新！' : '✅ 已是最新井蓋紀錄', 'success');
       }
       if (App.activeTab === 'pokelids') {
         this.updateSyncBadgeDOM();
-        if (this.state.currentView === 'map') {
-          this.refreshMapMarkers(false);
-          this.renderMapPreviewDOM();
-        } else {
-          this.renderView();
+        if (hasChanges) {
+          if (this.state.currentView === 'map') {
+            this.refreshMapMarkers(false);
+            this.renderMapPreviewDOM();
+          } else if (!isManual && (this.state.currentView === 'detail' || App.isUserBusyInteracting())) {
+            App.showCloudUpdatePill('井蓋打卡紀錄有新更新，點此刷新', () => {
+              App.renderSilent(() => this.renderView());
+            });
+          } else {
+            App.renderSilent(() => this.renderView());
+          }
         }
       }
     } catch (err) {
