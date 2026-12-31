@@ -3,7 +3,7 @@
  * Modular Registry, Navigation, Theme, and Notification Management
  */
 const App = {
-  APP_VERSION: 'v79',
+  APP_VERSION: 'v80',
   activeTab: 'dashboard',
   _loadedAssets: {},
   _loadedModules: {},
@@ -45,24 +45,24 @@ const App = {
     pokelids: {
       global: 'PokelidsModule',
       styles: [
-        'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css',
-        'https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css'
+        'js/vendor/leaflet.css',
+        'js/vendor/MarkerCluster.css'
       ],
       scripts: [
-        'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js',
-        'https://unpkg.com/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js',
+        'js/vendor/leaflet.js',
+        'js/vendor/leaflet.markercluster.js',
         'js/modules/pokelids.js'
       ]
     },
     pokecenters: {
       global: 'PokecentersModule',
       styles: [
-        'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css',
-        'https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css'
+        'js/vendor/leaflet.css',
+        'js/vendor/MarkerCluster.css'
       ],
       scripts: [
-        'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js',
-        'https://unpkg.com/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js',
+        'js/vendor/leaflet.js',
+        'js/vendor/leaflet.markercluster.js',
         'js/modules/pokecenters.js'
       ]
     },
@@ -241,14 +241,16 @@ const App = {
 
   loadStyleOnce(href) {
     if (this._loadedAssets[href]) return this._loadedAssets[href];
+    const finalHref = href.startsWith('http') ? href : `${href}?v=${this.APP_VERSION}`;
     const p = new Promise((resolve) => {
-      if (document.querySelector(`link[href="${href}"]`)) {
+      if (document.querySelector(`link[data-lazy-href="${href}"]`) || document.querySelector(`link[href="${href}"]`)) {
         resolve();
         return;
       }
       const link = document.createElement('link');
       link.rel = 'stylesheet';
-      link.href = href;
+      link.href = finalHref;
+      link.dataset.lazyHref = href;
       if (href.startsWith('http')) link.crossOrigin = 'anonymous';
       link.onload = () => resolve();
       link.onerror = () => resolve();
@@ -366,18 +368,97 @@ const App = {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   },
 
+  getDisplayName() {
+    const settings = window.StorageManager ? StorageManager.get('settings', {}) : {};
+    const raw = (settings && settings.userName) ? String(settings.userName).trim() : '';
+    if (raw && raw !== 'default') return raw;
+    if (window.AuthManager && AuthManager.isGoogleLoggedIn()) {
+      const u = AuthManager.getUser();
+      const gName = (u && (u.nickname || u.name)) ? String(u.nickname || u.name).trim() : '';
+      if (gName) return gName;
+    }
+    return '玩家';
+  },
+
+  getActiveMultiplayerSession() {
+    const tab = this.activeTab;
+    if (tab === 'werewolf' && window.WerewolfModule && WerewolfModule.state && WerewolfModule.state.roomId && WerewolfModule.state.currentView !== 'lobby') {
+      return {
+        roomId: WerewolfModule.state.roomId,
+        leave: () => {
+          if (typeof WerewolfModule.leaveRoom === 'function') WerewolfModule.leaveRoom(true);
+        }
+      };
+    }
+    if (tab === 'codenames' && window.CodenamesModule && CodenamesModule.state && CodenamesModule.state.roomId && CodenamesModule.state.currentView !== 'lobby') {
+      return {
+        roomId: CodenamesModule.state.roomId,
+        leave: () => {
+          if (typeof CodenamesModule.leaveRoom === 'function') CodenamesModule.leaveRoom(true);
+        }
+      };
+    }
+    if (tab === 'arthur' && window.ArthurModule && ArthurModule.state && ArthurModule.state.roomId && ArthurModule.state.currentView !== 'lobby') {
+      return {
+        roomId: ArthurModule.state.roomId,
+        leave: () => {
+          if (typeof ArthurModule.leaveRoom === 'function') ArthurModule.leaveRoom(true);
+        }
+      };
+    }
+    if (tab === 'colortone' && window.ColorToneModule && ColorToneModule.state && ColorToneModule.state.roomId && ColorToneModule.state.playMode === 'mp' && ColorToneModule.state.currentView !== 'home') {
+      return {
+        roomId: ColorToneModule.state.roomId,
+        leave: () => {
+          if (typeof ColorToneModule.disconnectRoom === 'function') ColorToneModule.disconnectRoom(false);
+        }
+      };
+    }
+    if (tab === 'hiddenword' && window.HiddenWordModule && HiddenWordModule.state && HiddenWordModule.state.roomId && ['mp_room', 'mp_play', 'mp_result'].includes(HiddenWordModule.state.currentView)) {
+      return {
+        roomId: HiddenWordModule.state.roomId,
+        leave: () => {
+          if (typeof HiddenWordModule.disconnectRoom === 'function') HiddenWordModule.disconnectRoom(false);
+        }
+      };
+    }
+    return null;
+  },
+
+  cleanupModuleOnLeave(tabId) {
+    if (tabId === 'pokelids' && window.PokelidsModule && typeof PokelidsModule.destroyMap === 'function') {
+      PokelidsModule.destroyMap();
+    } else if (tabId === 'pokecenters' && window.PokecentersModule && typeof PokecentersModule.destroyMap === 'function') {
+      PokecentersModule.destroyMap();
+    } else if (tabId === 'colortone' && window.ColorToneModule && typeof ColorToneModule.disconnectRoom === 'function') {
+      ColorToneModule.disconnectRoom(false);
+    } else if (tabId === 'hiddenword' && window.HiddenWordModule && typeof HiddenWordModule.disconnectRoom === 'function') {
+      HiddenWordModule.disconnectRoom(false);
+    }
+  },
+
   goBackHome() {
+    const activeMp = this.getActiveMultiplayerSession();
+    if (activeMp) {
+      this.confirm({
+        title: '確定要退出多人房間嗎？',
+        message: `您目前正在房間 #${activeMp.roomId} 進行中，返回首頁將會離開此房間。`,
+        confirmText: '退出並返回首頁',
+        cancelText: '繼續留在房間',
+        isDestructive: true,
+        onConfirm: () => {
+          try { activeMp.leave(); } catch (e) {}
+          this.switchTab('dashboard', true);
+        }
+      });
+      return;
+    }
+    this.cleanupModuleOnLeave(this.activeTab);
     this.switchTab('dashboard', true);
   },
 
   updateHeader() {
-    const settings = StorageManager.get('settings', { userName: 'default' });
-    const gUser = (window.AuthManager && AuthManager.isGoogleLoggedIn()) ? AuthManager.getUser() : null;
-    const rawName = settings.userName;
-    const displayName = (rawName && rawName !== 'default')
-      ? rawName
-      : (gUser ? (gUser.nickname || gUser.name || 'My') : 'My');
-
+    const displayName = this.getDisplayName();
     const isSubModule = !this.navTabs.includes(this.activeTab);
     const currentModule = this.modules.find(m => m.id === this.activeTab);
     const leftEl = document.getElementById('app-header-left');
@@ -394,7 +475,7 @@ const App = {
           </button>
         `;
       } else {
-        const brandText = displayName === 'My' ? 'MyApp' : `${displayName}'s App`;
+        const brandText = (!displayName || displayName === '玩家') ? 'MyApp' : `${displayName}'s App`;
         leftEl.innerHTML = `
           <div class="h-7 w-7 rounded-xl bg-gradient-to-tr from-indigo-700 to-indigo-500 flex items-center justify-center text-white shadow-md shadow-indigo-600/30 shrink-0">
             <i data-lucide="app-window" class="w-4 h-4"></i>
@@ -701,6 +782,9 @@ const App = {
     }
 
     const isDifferent = this.activeTab !== tabId;
+    if (isDifferent && (this.activeTab === 'pokelids' || this.activeTab === 'pokecenters')) {
+      this.cleanupModuleOnLeave(this.activeTab);
+    }
     this.activeTab = tabId;
     
     if ('vibrate' in navigator && isDifferent) navigator.vibrate(10);

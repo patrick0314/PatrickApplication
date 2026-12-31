@@ -555,8 +555,7 @@ const ArthurModule = {
   },
 
   createRoom() {
-    const settings = StorageManager.get('settings', { userName: 'default' });
-    const name = settings.userName || 'default';
+    const name = App.getDisplayName();
     const roomId = Math.floor(1000 + Math.random() * 9000).toString();
 
     this.state.roomId = roomId;
@@ -587,8 +586,7 @@ const ArthurModule = {
       return;
     }
 
-    const settings = StorageManager.get('settings', { userName: 'default' });
-    const name = settings.userName || 'default';
+    const name = App.getDisplayName();
 
     this.state.roomId = code;
     this.state.myPlayerName = name;
@@ -614,28 +612,35 @@ const ArthurModule = {
     });
   },
 
-  leaveRoom() {
+  leaveRoom(skipConfirm = false) {
+    const doLeave = () => {
+      if (this.state.roomId) {
+        this.broadcast({
+          type: 'PLAYER_LEAVE',
+          playerId: this.state.myPlayerId,
+          playerName: this.state.myPlayerName
+        });
+      }
+      if (this.state.client) {
+        this.state.client.end(true);
+      }
+      this.state.currentView = 'lobby';
+      this.state.roomId = '';
+      this.state.gameData = null;
+      this.state.players = [];
+      if (!skipConfirm) {
+        this.renderView();
+      }
+    };
+    if (skipConfirm) {
+      doLeave();
+      return;
+    }
     App.confirm({
       title: '確定要退出房間嗎？',
       confirmText: '退出房間',
       cancelText: '取消',
-      onConfirm: () => {
-        if (this.state.roomId) {
-          this.broadcast({
-            type: 'PLAYER_LEAVE',
-            playerId: this.state.myPlayerId,
-            playerName: this.state.myPlayerName
-          });
-        }
-        if (this.state.client) {
-          this.state.client.end(true);
-        }
-        this.state.currentView = 'lobby';
-        this.state.roomId = '';
-        this.state.gameData = null;
-        this.state.players = [];
-        this.renderView();
-      }
+      onConfirm: doLeave
     });
   },
 
@@ -649,8 +654,8 @@ const ArthurModule = {
   },
 
   promptChangeName() {
-    const settings = StorageManager.get('settings', { userName: 'default' });
-    const currentName = settings.userName || 'default';
+    const settings = StorageManager.get('settings', {});
+    const currentName = App.getDisplayName();
     App.prompt({
       title: '修改騎士暱稱',
       defaultValue: currentName,
@@ -1344,19 +1349,10 @@ const ArthurModule = {
 
   // View 1: Lobby Screen
   renderLobbyView() {
-    const settings = StorageManager.get('settings', { userName: 'default' });
-    const currentName = settings.userName || 'default';
+    const currentName = App.getDisplayName();
 
     return `
-      <div class="space-y-5 fade-in pb-16">
-        <!-- Back Navigation & Module Header -->
-        <div class="flex items-center justify-between pt-1">
-          <button onclick="App.switchTab('dashboard')" class="flex items-center space-x-1 text-xs font-semibold text-indigo-600 dark:text-indigo-400 tap-scale">
-            <i data-lucide="chevron-left" class="w-4 h-4"></i>
-            <span>返回功能列表</span>
-          </button>
-        </div>
-
+      <div class="space-y-5 fade-in pb-16 pt-1">
         <!-- Arthur Hero Banner -->
         <div class="relative overflow-hidden rounded-3xl bg-gradient-to-br from-amber-950 via-slate-900 to-indigo-950 p-6 text-white shadow-xl shadow-amber-950/40 border border-amber-800/40">
           <div class="relative z-10">

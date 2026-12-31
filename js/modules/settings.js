@@ -9,7 +9,7 @@ const SettingsModule = {
 
   render() {
     const settings = StorageManager.get('settings', { theme: 'system', userName: 'default' });
-    const currentName = settings.userName || 'default';
+    const currentName = (window.App && App.getDisplayName) ? App.getDisplayName() : (settings.userName || 'default');
     const isGoogle = window.AuthManager && AuthManager.isGoogleLoggedIn();
     const gUser = isGoogle ? AuthManager.getUser() : null;
     const members = window.AuthManager ? AuthManager.getMembers() : [];

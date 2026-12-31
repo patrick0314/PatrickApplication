@@ -574,13 +574,8 @@ const LarpModule = {
 
     return `
       <div class="space-y-4">
-        <!-- Top Navigation & Header Bar -->
-        <div class="flex items-center justify-between pt-1">
-          <button onclick="App.switchTab('dashboard')" class="flex items-center space-x-1 text-xs font-bold text-indigo-600 dark:text-indigo-400 tap-scale">
-            <i data-lucide="chevron-left" class="w-4 h-4"></i>
-            <span>返回功能列表</span>
-          </button>
-
+        <!-- Top Actions Bar -->
+        <div class="flex items-center justify-end pt-1">
           <div class="flex items-center space-x-1.5">
             <!-- Cloud Sync Status Button -->
             <button 

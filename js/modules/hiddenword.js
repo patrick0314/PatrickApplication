@@ -1090,22 +1090,14 @@ const HiddenWordModule = {
       <div class="space-y-4 pb-24 fade-in">
         <!-- Top Header -->
         <div class="flex items-center justify-between pt-0.5">
-          <div class="flex items-center space-x-2.5 min-w-0">
-            <button
-              onclick="HiddenWordModule.disconnectRoom(false); App.switchTab('dashboard')"
-              class="w-9 h-9 rounded-2xl bg-white dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700/80 flex items-center justify-center text-slate-600 dark:text-slate-300 shadow-sm tap-scale shrink-0"
-            >
-              <i data-lucide="chevron-left" class="w-5 h-5"></i>
-            </button>
-            <div class="min-w-0">
-              <div class="flex items-center gap-1.5">
-                <h1 class="text-base font-black text-slate-900 dark:text-white tracking-tight">關鍵字猜謎</h1>
-                <span class="px-1.5 py-0.5 rounded-full bg-rose-50 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400 border border-rose-200/60 dark:border-rose-800/50 text-[9px] font-extrabold">魔鬼的計謀 3</span>
-              </div>
-              <p class="text-[10px] font-semibold text-slate-400">
-                Hidden Word 藏詞作戰 · AI 語意相似度心理戰
-              </p>
+          <div class="min-w-0">
+            <div class="flex items-center gap-1.5">
+              <h1 class="text-base font-black text-slate-900 dark:text-white tracking-tight">關鍵字猜謎</h1>
+              <span class="px-1.5 py-0.5 rounded-full bg-rose-50 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400 border border-rose-200/60 dark:border-rose-800/50 text-[9px] font-extrabold">魔鬼的計謀 3</span>
             </div>
+            <p class="text-[10px] font-semibold text-slate-400">
+              Hidden Word 藏詞作戰 · AI 語意相似度心理戰
+            </p>
           </div>
         </div>
 

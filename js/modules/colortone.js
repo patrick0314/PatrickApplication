@@ -1445,21 +1445,13 @@ const ColorToneModule = {
       <div class="space-y-4 pb-24 fade-in">
         <!-- Top Bar -->
         <div class="flex items-center justify-between pt-0.5">
-          <div class="flex items-center space-x-2.5 min-w-0">
-            <button
-              onclick="ColorToneModule.disconnectRoom(false); App.switchTab('dashboard')"
-              class="w-9 h-9 rounded-2xl bg-white dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700/80 flex items-center justify-center text-slate-600 dark:text-slate-300 shadow-sm tap-scale shrink-0"
-            >
-              <i data-lucide="chevron-left" class="w-5 h-5"></i>
-            </button>
-            <div class="min-w-0">
-              <div class="flex items-center gap-1.5">
-                <h1 class="text-base font-black text-slate-900 dark:text-white tracking-tight">動漫・寶可夢色感挑戰</h1>
-              </div>
-              <p class="text-[10px] font-semibold text-slate-400">
-                高清原彩圖局部挖空・憑記憶還原真實色碼 · 共 ${this.state.questions.length} 題
-              </p>
+          <div class="min-w-0">
+            <div class="flex items-center gap-1.5">
+              <h1 class="text-base font-black text-slate-900 dark:text-white tracking-tight">動漫・寶可夢色感挑戰</h1>
             </div>
+            <p class="text-[10px] font-semibold text-slate-400">
+              高清原彩圖局部挖空・憑記憶還原真實色碼 · 共 ${this.state.questions.length} 題
+            </p>
           </div>
         </div>
 

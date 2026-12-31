@@ -19,15 +19,15 @@
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <link rel="manifest" href="manifest.json">
 
-  <!-- Precompiled Static Tailwind CSS (Zero Runtime Compiler, 100% Offline Ready) -->
-  <link rel="stylesheet" href="css/tailwind.min.css?v=79">
-  <script src="https://unpkg.com/lucide@latest" defer></script>
+  <!-- Precompiled Static Tailwind CSS & Local Lucide Icons (Zero External CDN!) -->
+  <link rel="stylesheet" href="css/tailwind.min.css?v=80">
+  <script src="js/vendor/lucide.min.js?v=80" defer></script>
 
   <!-- Google Identity Services (Google Sign-In) -->
   <script src="https://accounts.google.com/gsi/client" async defer></script>
 
   <!-- Custom Mobile Stylesheet -->
-  <link rel="stylesheet" href="css/styles.css?v=79">
+  <link rel="stylesheet" href="css/styles.css?v=80">
 </head>
 <body class="h-full flex flex-col antialiased selection:bg-indigo-500 selection:text-white">
 
@@ -102,11 +102,11 @@
   </div>
 
   <!-- Core Shell Scripts Only (Feature modules, Leaflet, MQTT & QR lazy-load on demand!) -->
-  <script src="js/storage.js?v=79"></script>
-  <script src="js/cloud.js?v=79"></script>
-  <script src="js/auth.js?v=79"></script>
-  <script src="js/modules/dashboard.js?v=79"></script>
-  <script src="js/modules/settings.js?v=79"></script>
-  <script src="js/app.js?v=79"></script>
+  <script src="js/storage.js?v=80"></script>
+  <script src="js/cloud.js?v=80"></script>
+  <script src="js/auth.js?v=80"></script>
+  <script src="js/modules/dashboard.js?v=80"></script>
+  <script src="js/modules/settings.js?v=80"></script>
+  <script src="js/app.js?v=80"></script>
 </body>
 </html>

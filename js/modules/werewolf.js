@@ -459,8 +459,7 @@ const WerewolfModule = {
 
   // Create Room
   createRoom() {
-    const settings = StorageManager.get('settings', { userName: 'default' });
-    this.state.myPlayerName = settings.userName || 'default';
+    this.state.myPlayerName = App.getDisplayName();
     
     const chars = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
     let code = '';
@@ -514,8 +513,7 @@ const WerewolfModule = {
       return;
     }
 
-    const settings = StorageManager.get('settings', { userName: 'default' });
-    this.state.myPlayerName = settings.userName || 'default';
+    this.state.myPlayerName = App.getDisplayName();
     this.state.roomId = code;
     this.state.isHost = false;
     this.state.isReady = false;
@@ -549,44 +547,51 @@ const WerewolfModule = {
     });
   },
 
-  leaveRoom() {
+  leaveRoom(skipConfirm = false) {
+    const doLeave = () => {
+      if (this.state.client && this.state.roomId) {
+        this.broadcast({
+          type: 'PLAYER_LEAVE',
+          playerId: this.state.myPlayerId,
+          playerName: this.state.myPlayerName
+        });
+        this.state.client.unsubscribe(this.getRoomTopic(this.state.roomId));
+      }
+      if (this._reactionTimer) {
+        clearInterval(this._reactionTimer);
+        this._reactionTimer = null;
+      }
+      this.clearGameTimer();
+      this.state.gamePhase = 'lobby';
+      this.state.gameData = null;
+      this.state.lastReactionTime = 0;
+      this.state.currentView = 'lobby';
+      this.state.roomId = '';
+      this.state.players = [];
+      this.state.messages = [];
+      this.state.isHost = false;
+      this.state.isReady = false;
+      if (!skipConfirm) {
+        this.renderView();
+        App.showToast('已退出房間', 'info');
+      }
+    };
+    if (skipConfirm) {
+      doLeave();
+      return;
+    }
     App.confirm({
       title: '確定要退出房間嗎？',
       confirmText: '退出',
       cancelText: '取消',
       isDestructive: true,
-      onConfirm: () => {
-        if (this.state.client && this.state.roomId) {
-          this.broadcast({
-            type: 'PLAYER_LEAVE',
-            playerId: this.state.myPlayerId,
-            playerName: this.state.myPlayerName
-          });
-          this.state.client.unsubscribe(this.getRoomTopic(this.state.roomId));
-        }
-        if (this._reactionTimer) {
-          clearInterval(this._reactionTimer);
-          this._reactionTimer = null;
-        }
-        this.clearGameTimer();
-        this.state.gamePhase = 'lobby';
-        this.state.gameData = null;
-        this.state.lastReactionTime = 0;
-        this.state.currentView = 'lobby';
-        this.state.roomId = '';
-        this.state.players = [];
-        this.state.messages = [];
-        this.state.isHost = false;
-        this.state.isReady = false;
-        this.renderView();
-        App.showToast('已退出房間', 'info');
-      }
+      onConfirm: doLeave
     });
   },
 
   promptChangeName() {
-    const settings = StorageManager.get('settings', { userName: 'default' });
-    const currentName = settings.userName || 'default';
+    const settings = StorageManager.get('settings', {});
+    const currentName = App.getDisplayName();
     App.prompt({
       title: '修改玩家暱稱',
       defaultValue: currentName,
@@ -1078,19 +1083,10 @@ const WerewolfModule = {
 
   // View 1: Lobby Screen
   renderLobbyView() {
-    const settings = StorageManager.get('settings', { userName: 'default' });
-    const currentName = settings.userName || 'default';
+    const currentName = App.getDisplayName();
 
     return `
-      <div class="space-y-5 fade-in pb-16">
-        <!-- Back Navigation & Module Header -->
-        <div class="flex items-center justify-between pt-1">
-          <button onclick="App.switchTab('dashboard')" class="flex items-center space-x-1 text-xs font-semibold text-indigo-600 dark:text-indigo-400 tap-scale">
-            <i data-lucide="chevron-left" class="w-4 h-4"></i>
-            <span>返回功能列表</span>
-          </button>
-        </div>
-
+      <div class="space-y-5 fade-in pb-16 pt-1">
         <!-- Werewolf Hero Banner -->
         <div class="relative overflow-hidden rounded-3xl bg-gradient-to-br from-indigo-950 via-slate-900 to-violet-950 p-6 text-white shadow-xl shadow-indigo-950/40 border border-indigo-800/40">
           <div class="relative z-10">

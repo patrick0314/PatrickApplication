@@ -1211,30 +1211,21 @@ const PokopiaModule = {
   renderTopBar() {
     return `
       <div class="flex items-center justify-between pt-0.5">
-        <div class="flex items-center space-x-2.5 min-w-0">
-          <button
-            onclick="App.switchTab('dashboard')"
-            class="w-9 h-9 rounded-2xl bg-white dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700/80 flex items-center justify-center text-slate-600 dark:text-slate-300 shadow-sm tap-scale shrink-0"
-            title="返回首頁"
-          >
-            <i data-lucide="chevron-left" class="w-5 h-5"></i>
-          </button>
-          <div class="min-w-0">
-            <div class="flex items-center gap-1.5">
-              <h1 class="text-base font-black text-slate-900 dark:text-white tracking-tight truncate">
-                Pokopia 家具屬性
-              </h1>
-              <span class="px-1.5 py-0.5 rounded-full bg-amber-50 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400 border border-amber-200/60 dark:border-amber-800/50 text-[9px] font-extrabold shrink-0">
-                含最新 DLC
-              </span>
-            </div>
-            <p class="text-[10px] font-semibold text-slate-400 truncate">
-              ${this.state.dataLoaded
-                ? `${this.state.attributes.length} 屬性 · ${this.state.items.length} 道具 · ${this.state.pokemon.length} 寶可夢`
-                : '解包資料 · 海底 & 璀璨裝飾 DLC'
-              }
-            </p>
+        <div class="min-w-0">
+          <div class="flex items-center gap-1.5">
+            <h1 class="text-base font-black text-slate-900 dark:text-white tracking-tight truncate">
+              Pokopia 家具屬性
+            </h1>
+            <span class="px-1.5 py-0.5 rounded-full bg-amber-50 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400 border border-amber-200/60 dark:border-amber-800/50 text-[9px] font-extrabold shrink-0">
+              含最新 DLC
+            </span>
           </div>
+          <p class="text-[10px] font-semibold text-slate-400 truncate">
+            ${this.state.dataLoaded
+              ? `${this.state.attributes.length} 屬性 · ${this.state.items.length} 道具 · ${this.state.pokemon.length} 寶可夢`
+              : '解包資料 · 海底 & 璀璨裝飾 DLC'
+            }
+          </p>
         </div>
       </div>
     `;

@@ -1662,22 +1662,13 @@ const PokelidsModule = {
     const stats = this.getStats();
     return `
       <div class="flex items-center justify-between pt-0.5">
-        <div class="flex items-center space-x-2.5 min-w-0">
-          <button
-            onclick="PokelidsModule.destroyMap(); App.switchTab('dashboard')"
-            class="w-9 h-9 rounded-2xl bg-white dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700/80 flex items-center justify-center text-slate-600 dark:text-slate-300 shadow-sm tap-scale shrink-0"
-            title="返回首頁"
-          >
-            <i data-lucide="chevron-left" class="w-5 h-5"></i>
-          </button>
-          <div class="min-w-0">
-            <h1 class="text-base font-black text-slate-900 dark:text-white tracking-tight truncate flex items-center gap-1.5">
-              <span>寶可夢井蓋圖鑑</span>
-            </h1>
-            <p class="text-[10px] font-semibold text-slate-400 truncate">
-              全日本 ${stats.totalLids || 496} 處 · 我已打卡 ${stats.collectedCount} 處
-            </p>
-          </div>
+        <div class="min-w-0">
+          <h1 class="text-base font-black text-slate-900 dark:text-white tracking-tight truncate flex items-center gap-1.5">
+            <span>寶可夢井蓋圖鑑</span>
+          </h1>
+          <p class="text-[10px] font-semibold text-slate-400 truncate">
+            全日本 ${stats.totalLids || 496} 處 · 我已打卡 ${stats.collectedCount} 處
+          </p>
         </div>
 
         <button

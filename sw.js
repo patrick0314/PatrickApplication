@@ -1,12 +1,17 @@
-const CACHE_NAME = 'my-app-v79';
+const CACHE_NAME = 'my-app-v80';
 const ASSETS_TO_CACHE = [
   './',
   './index.html',
   './manifest.json',
   './css/tailwind.min.css',
   './css/styles.css',
+  './js/vendor/lucide.min.js',
   './js/vendor/mqtt.min.js',
   './js/vendor/qrcode.min.js',
+  './js/vendor/leaflet.css',
+  './js/vendor/MarkerCluster.css',
+  './js/vendor/leaflet.js',
+  './js/vendor/leaflet.markercluster.js',
   './js/mp-helper.js',
   './js/storage.js',
   './js/cloud.js',
