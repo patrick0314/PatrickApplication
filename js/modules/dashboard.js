@@ -315,9 +315,42 @@ const DashboardModule = {
     const accessibleFeatures = this.getAccessibleFeatures();
     const favorites = this.getFavorites();
     const favoriteFeatures = accessibleFeatures.filter(f => favorites.includes(f.id));
+    const showInstallBanner = window.App && App.shouldShowInstallBanner && App.shouldShowInstallBanner();
+    const hasNativePrompt = !!(window.App && App.pwa && App.pwa.deferredPrompt);
+    const isInApp = !!(window.App && App.isInAppBrowser && App.isInAppBrowser());
 
     return `
       <div class="space-y-6 fade-in pb-16">
+        ${showInstallBanner ? `
+          <!-- Free iOS / Android PWA Install Banner (Auto-hides once installed) -->
+          <div id="dashboard-pwa-banner" class="mt-2 p-3.5 rounded-3xl bg-gradient-to-r from-indigo-600 via-indigo-600 to-violet-600 text-white shadow-lg shadow-indigo-600/20 flex items-center justify-between gap-2.5">
+            <div class="flex items-center gap-3 min-w-0">
+              <img src="icons/icon-192.png" alt="MyApp" class="w-10 h-10 rounded-2xl bg-white/15 p-0.5 shrink-0 shadow-sm" />
+              <div class="min-w-0">
+                <div class="text-xs font-black truncate">安裝 MyApp 到手機桌面</div>
+                <div class="text-[10px] text-indigo-100 truncate mt-0.5">
+                  ${isInApp ? '請改用 Safari / Chrome 開啟即可安裝' : '全螢幕體驗 · 免下載商店 · iOS / Android 免費'}
+                </div>
+              </div>
+            </div>
+            <div class="flex items-center gap-1.5 shrink-0">
+              <button
+                onclick="App.triggerPwaInstall()"
+                class="tap-scale px-3 py-1.5 rounded-xl bg-white text-indigo-700 text-[11px] font-black shadow-sm"
+              >
+                ${hasNativePrompt ? '立即安裝' : '安裝教學'}
+              </button>
+              <button
+                onclick="App.dismissInstallBanner()"
+                class="tap-scale w-7 h-7 rounded-xl bg-white/15 hover:bg-white/25 text-white/90 text-xs flex items-center justify-center"
+                title="暫時隱藏"
+              >
+                ✕
+              </button>
+            </div>
+          </div>
+        ` : ''}
+
         <!-- 1. 我的最愛 (Favorites Section) -->
         <div class="pt-2 space-y-3">
           <div class="flex items-center justify-between pb-1">

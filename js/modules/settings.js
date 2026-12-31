@@ -156,14 +156,42 @@ const SettingsModule = {
           </div>
         </div>
 
-        <!-- PWA Installation Guide -->
-        <div class="rounded-3xl bg-white dark:bg-slate-800/90 p-5 border border-slate-100 dark:border-slate-800 shadow-sm space-y-3">
-          <div class="flex items-center space-x-2">
-            <i data-lucide="smartphone-nfc" class="w-4 h-4 text-violet-500"></i>
-            <h2 class="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">手機主畫面安裝指引</h2>
+        <!-- PWA Installation Guide & Version Check -->
+        <div class="rounded-3xl bg-white dark:bg-slate-800/90 p-5 border border-slate-100 dark:border-slate-800 shadow-sm space-y-3.5">
+          <div class="flex items-center justify-between gap-2">
+            <div class="flex items-center space-x-2">
+              <i data-lucide="smartphone-nfc" class="w-4 h-4 text-violet-500"></i>
+              <h2 class="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">MyApp 安裝與版本</h2>
+            </div>
+            <span class="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold ${
+              (window.App && App.isPwaStandalone && App.isPwaStandalone())
+                ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400'
+                : 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400'
+            }">
+              ${(window.App && App.isPwaStandalone && App.isPwaStandalone()) ? '✅ 桌面 APP 模式' : '🌐 瀏覽器模式'} · ${window.App ? App.APP_VERSION : 'v77'}
+            </span>
           </div>
 
-          <div class="space-y-3 text-xs">
+          <div class="grid ${(window.App && App.isPwaStandalone && App.isPwaStandalone()) ? 'grid-cols-1' : 'grid-cols-2'} gap-2">
+            ${!(window.App && App.isPwaStandalone && App.isPwaStandalone()) ? `
+              <button
+                onclick="App.triggerPwaInstall()"
+                class="tap-scale py-2.5 px-3 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black shadow-md shadow-indigo-600/20 flex items-center justify-center gap-1.5"
+              >
+                <span>📲</span>
+                <span>${(window.App && App.pwa && App.pwa.deferredPrompt) ? '一鍵安裝 MyApp' : '安裝到桌面'}</span>
+              </button>
+            ` : ''}
+            <button
+              onclick="App.checkForPwaUpdate()"
+              class="tap-scale py-2.5 px-3 rounded-2xl bg-slate-100 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold flex items-center justify-center gap-1.5"
+            >
+              <span>🔄</span>
+              <span>檢查最新版本</span>
+            </button>
+          </div>
+
+          <div class="space-y-2.5 text-xs">
             <div class="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-900/60 border border-slate-100 dark:border-slate-800 space-y-1.5">
               <div class="flex items-center space-x-2 font-bold text-slate-900 dark:text-white">
                 <span class="text-base">🍎</span>
@@ -172,8 +200,8 @@ const SettingsModule = {
               <p class="text-slate-500 dark:text-slate-400 leading-relaxed text-[11px] pl-6">
                 1. 使用 Safari 開啟線上網址<br>
                 2. 點擊瀏覽器底部正中間的「分享」按鈕（📤）<br>
-                3. 滑動選單並點選「加入主畫面 (+ Add to Home Screen)」<br>
-                4. 點擊右上角「新增」，桌面即可常駐 App 圖示！
+                3. 滑動選單並點選「加入主畫面」<br>
+                4. 點擊右上角「新增」，桌面即可常駐 <strong>MyApp</strong> 圖示！
               </p>
             </div>
 
@@ -183,10 +211,10 @@ const SettingsModule = {
                 <span>Android (安卓 Chrome) 安裝方式：</span>
               </div>
               <p class="text-slate-500 dark:text-slate-400 leading-relaxed text-[11px] pl-6">
-                1. 使用 Chrome 開啟線上網址<br>
-                2. 點擊右上角「三個點選單 (⋮)」<br>
+                1. 使用 Chrome 開啟線上網址（可直接點上方「一鍵安裝」）<br>
+                2. 或點擊右上角「三個點選單 (⋮)」<br>
                 3. 點選「安裝應用程式」或「加到主畫面」<br>
-                4. 確認後即可在桌面全螢幕開啟！
+                4. 確認後即可在桌面全螢幕開啟 <strong>MyApp</strong>！
               </p>
             </div>
           </div>

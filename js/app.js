@@ -3,7 +3,13 @@
  * Modular Registry, Navigation, Theme, and Notification Management
  */
 const App = {
+  APP_VERSION: 'v77',
   activeTab: 'dashboard',
+  pwa: {
+    deferredPrompt: null,
+    swReg: null,
+    waitingWorker: null
+  },
 
   // Primary Bottom Nav Tab IDs
   navTabs: ['dashboard', 'settings'],
@@ -99,6 +105,7 @@ const App = {
     if (window.AuthManager) AuthManager.init();
     this.applyTheme();
     this.updateHeader();
+    this.initPwaInstall();
     this.registerServiceWorker();
 
     setInterval(() => this.updateHeader(), 30000);
@@ -288,10 +295,205 @@ const App = {
     } else {
       document.documentElement.classList.remove('dark');
     }
+    document.documentElement.style.colorScheme = isDark ? 'dark' : 'light';
 
     const metaTheme = document.querySelector('meta[name="theme-color"]');
     if (metaTheme) {
-      metaTheme.setAttribute('content', isDark ? '#0b0f19' : '#ffffff');
+      metaTheme.setAttribute('content', isDark ? '#0b0f19' : '#f8fafc');
+    }
+  },
+
+  isPwaStandalone() {
+    return (
+      (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) ||
+      window.navigator.standalone === true
+    );
+  },
+
+  isIOS() {
+    const ua = navigator.userAgent || '';
+    return /iPad|iPhone|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  },
+
+  isInAppBrowser() {
+    const ua = navigator.userAgent || '';
+    return /Line\/|FBAN|FBAV|Instagram|MicroMessenger/i.test(ua);
+  },
+
+  shouldShowInstallBanner() {
+    if (this.isPwaStandalone()) return false;
+    const dismissedAt = Number(StorageManager.get('pwa_banner_dismissed_at', 0)) || 0;
+    const sevenDaysMs = 7 * 24 * 60 * 60 * 1000;
+    return (Date.now() - dismissedAt) > sevenDaysMs;
+  },
+
+  dismissInstallBanner() {
+    StorageManager.set('pwa_banner_dismissed_at', Date.now());
+    const banner = document.getElementById('dashboard-pwa-banner');
+    if (banner) banner.remove();
+  },
+
+  initPwaInstall() {
+    window.addEventListener('beforeinstallprompt', (e) => {
+      e.preventDefault();
+      this.pwa.deferredPrompt = e;
+      if (this.activeTab === 'dashboard' || this.activeTab === 'settings') {
+        this.render();
+      }
+    });
+
+    window.addEventListener('appinstalled', () => {
+      this.pwa.deferredPrompt = null;
+      this.showToast('🎉 MyApp 已成功安裝到手機桌面！', 'success');
+      if (this.activeTab === 'dashboard' || this.activeTab === 'settings') {
+        this.render();
+      }
+    });
+  },
+
+  async triggerPwaInstall() {
+    if (this.isPwaStandalone()) {
+      this.showToast('您目前已經是從桌面 MyApp 開啟囉！', 'success');
+      return;
+    }
+    if (this.pwa.deferredPrompt) {
+      try {
+        const promptEvent = this.pwa.deferredPrompt;
+        this.pwa.deferredPrompt = null;
+        await promptEvent.prompt();
+        const choice = await promptEvent.userChoice;
+        if (choice && choice.outcome === 'accepted') {
+          this.showToast('📲 正在安裝 MyApp 到桌面...', 'success');
+        }
+        if (this.activeTab === 'dashboard' || this.activeTab === 'settings') {
+          this.render();
+        }
+        return;
+      } catch (e) {
+        console.warn('[PWA] Install prompt error:', e);
+      }
+    }
+    this.openInstallGuideModal();
+  },
+
+  openInstallGuideModal() {
+    const existing = document.getElementById('pwa-install-guide-modal');
+    if (existing) existing.remove();
+
+    const isIOS = this.isIOS();
+    const isInApp = this.isInAppBrowser();
+
+    const modal = document.createElement('div');
+    modal.id = 'pwa-install-guide-modal';
+    modal.className = 'fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/65 backdrop-blur-sm p-4 fade-in';
+    modal.onclick = (e) => { if (e.target === modal) modal.remove(); };
+
+    modal.innerHTML = `
+      <div class="w-full max-w-sm rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-2xl p-5 space-y-4">
+        <div class="flex items-center justify-between gap-3">
+          <div class="flex items-center gap-3">
+            <img src="icons/icon-192.png" alt="MyApp" class="w-11 h-11 rounded-2xl shadow-md" />
+            <div>
+              <h3 class="text-base font-black text-slate-900 dark:text-white">安裝 MyApp 到桌面</h3>
+              <p class="text-[11px] text-slate-500 dark:text-slate-400">完全免費 · iOS / Android 皆可全螢幕使用</p>
+            </div>
+          </div>
+          <button onclick="document.getElementById('pwa-install-guide-modal')?.remove()" class="tap-scale w-8 h-8 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-500 flex items-center justify-center text-sm font-bold">✕</button>
+        </div>
+
+        ${isInApp ? `
+          <div class="p-3.5 rounded-2xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60 text-xs text-amber-800 dark:text-amber-200 space-y-1">
+            <div class="font-black">⚠️ 偵測到 LINE / 社群內建瀏覽器</div>
+            <p class="text-[11px] leading-relaxed">
+              請先點右上角或右下角選單，選擇 <strong>「以預設瀏覽器開啟（${isIOS ? 'Safari' : 'Chrome'}）」</strong>，再依照下方步驟即可安裝！
+            </p>
+          </div>
+        ` : ''}
+
+        ${isIOS ? `
+          <div class="p-3.5 rounded-2xl bg-indigo-50/70 dark:bg-indigo-950/40 border border-indigo-200/70 dark:border-indigo-800/50 space-y-2">
+            <div class="text-xs font-black text-indigo-700 dark:text-indigo-300 flex items-center gap-1.5">
+              <span>🍎</span><span>iPhone / iPad（Safari）安裝步驟</span>
+            </div>
+            <ol class="text-[11px] text-slate-600 dark:text-slate-300 space-y-1.5 pl-4 list-decimal leading-relaxed">
+              <li>確認使用 <strong>Safari</strong> 開啟此頁面</li>
+              <li>點擊下方工具列正中間的 <strong>「分享」圖示（📤）</strong></li>
+              <li>往下滑找到並點選 <strong>「加入主畫面」</strong></li>
+              <li>點右上角 <strong>「新增」</strong>，桌面就會出現 <strong>MyApp</strong> 圖示！</li>
+            </ol>
+          </div>
+        ` : `
+          <div class="p-3.5 rounded-2xl bg-emerald-50/70 dark:bg-emerald-950/40 border border-emerald-200/70 dark:border-emerald-800/50 space-y-2">
+            <div class="text-xs font-black text-emerald-700 dark:text-emerald-300 flex items-center gap-1.5">
+              <span>🤖</span><span>Android（Chrome）安裝步驟</span>
+            </div>
+            <ol class="text-[11px] text-slate-600 dark:text-slate-300 space-y-1.5 pl-4 list-decimal leading-relaxed">
+              <li>確認使用 <strong>Chrome</strong> 開啟此頁面</li>
+              <li>點擊右上角 <strong>「⋮ 選單」</strong></li>
+              <li>點選 <strong>「安裝應用程式」</strong> 或 <strong>「加到主畫面」</strong></li>
+              <li>按下確認，<strong>MyApp</strong> 就會裝進手機桌面與應用程式清單！</li>
+            </ol>
+          </div>
+        `}
+
+        <button
+          onclick="document.getElementById('pwa-install-guide-modal')?.remove()"
+          class="tap-scale w-full py-3 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black shadow-md shadow-indigo-600/25"
+        >
+          我知道了
+        </button>
+      </div>
+    `;
+
+    document.body.appendChild(modal);
+  },
+
+  showUpdateBanner(worker) {
+    if (!worker) return;
+    this.pwa.waitingWorker = worker;
+    const el = document.getElementById('pwa-update-banner');
+    if (el) el.classList.remove('hidden');
+  },
+
+  hideUpdateBanner() {
+    const el = document.getElementById('pwa-update-banner');
+    if (el) el.classList.add('hidden');
+  },
+
+  applyPwaUpdate() {
+    const worker = this.pwa.waitingWorker || (this.pwa.swReg && this.pwa.swReg.waiting);
+    if (worker) {
+      this.hideUpdateBanner();
+      this.showToast('🔄 正在套用 MyApp 最新版本...', 'info');
+      worker.postMessage({ type: 'SKIP_WAITING' });
+    } else {
+      window.location.reload();
+    }
+  },
+
+  async checkForPwaUpdate() {
+    if (!('serviceWorker' in navigator)) {
+      this.showToast('此瀏覽器不支援背景版本檢查，請直接重新整理', 'info');
+      return;
+    }
+    try {
+      const reg = this.pwa.swReg || await navigator.serviceWorker.getRegistration();
+      if (!reg) {
+        this.showToast('目前為最新版本 (' + this.APP_VERSION + ')', 'success');
+        return;
+      }
+      this.showToast('🔍 正在檢查 MyApp 新版本...', 'info');
+      await reg.update();
+      if (reg.waiting) {
+        this.showUpdateBanner(reg.waiting);
+        this.showToast('✨ 發現新版本，請點擊下方按鈕更新！', 'success');
+      } else if (reg.installing) {
+        this.showToast('⬇️ 正在下載新版本...', 'info');
+      } else {
+        this.showToast(`✅ 已是最新版本（${this.APP_VERSION}）`, 'success');
+      }
+    } catch (e) {
+      this.showToast('檢查更新失敗，請確認網路連線', 'error');
     }
   },
 
@@ -304,13 +506,37 @@ const App = {
         window.location.reload();
       });
 
+      const attachReg = (reg) => {
+        this.pwa.swReg = reg;
+        if (reg.waiting && navigator.serviceWorker.controller) {
+          this.showUpdateBanner(reg.waiting);
+        }
+        reg.addEventListener('updatefound', () => {
+          const newWorker = reg.installing;
+          if (!newWorker) return;
+          newWorker.addEventListener('statechange', () => {
+            if (newWorker.state === 'installed' && navigator.serviceWorker.controller) {
+              this.showUpdateBanner(newWorker);
+            }
+          });
+        });
+      };
+
       window.addEventListener('load', () => {
         navigator.serviceWorker.register('./sw.js')
           .then((reg) => {
             console.log('[PWA] Service Worker registered:', reg.scope);
+            attachReg(reg);
             reg.update().catch(() => {});
           })
           .catch((err) => console.warn('[PWA] Service Worker registration failed:', err));
+      });
+
+      // Check for updates whenever the user returns to the standalone PWA
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible' && this.pwa.swReg) {
+          this.pwa.swReg.update().catch(() => {});
+        }
       });
     }
   },

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'my-app-v76';
+const CACHE_NAME = 'my-app-v77';
 const ASSETS_TO_CACHE = [
   './',
   './index.html',
@@ -53,8 +53,14 @@ self.addEventListener('install', (event) => {
     caches.open(CACHE_NAME).then((cache) => {
       console.log('[ServiceWorker] Caching app shell');
       return cache.addAll(ASSETS_TO_CACHE);
-    }).then(() => self.skipWaiting())
+    })
   );
+});
+
+self.addEventListener('message', (event) => {
+  if (event.data && event.data.type === 'SKIP_WAITING') {
+    self.skipWaiting();
+  }
 });
 
 self.addEventListener('activate', (event) => {
