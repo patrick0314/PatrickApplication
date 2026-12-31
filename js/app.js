@@ -3,9 +3,10 @@
  * Modular Registry, Navigation, Theme, and Notification Management
  */
 const App = {
-  APP_VERSION: 'v78',
+  APP_VERSION: 'v79',
   activeTab: 'dashboard',
   _loadedAssets: {},
+  _loadedModules: {},
   _loadingModules: {},
   _pendingRoute: null,
   _lightboxState: null,
@@ -235,7 +236,7 @@ const App = {
   isModuleLoaded(moduleId) {
     const dep = this.MODULE_DEPS[moduleId];
     if (!dep) return true;
-    return !!window[dep.global];
+    return !!(this._loadedModules[moduleId] || window[dep.global]);
   },
 
   loadStyleOnce(href) {
@@ -283,7 +284,7 @@ const App = {
 
   async loadModule(moduleId) {
     const dep = this.MODULE_DEPS[moduleId];
-    if (!dep || window[dep.global]) return true;
+    if (!dep || this._loadedModules[moduleId] || window[dep.global]) return true;
     if (this._loadingModules[moduleId]) return this._loadingModules[moduleId];
 
     const promise = (async () => {
@@ -293,7 +294,8 @@ const App = {
       for (const src of (dep.scripts || [])) {
         await this.loadScriptOnce(src);
       }
-      return !!window[dep.global];
+      this._loadedModules[moduleId] = true;
+      return true;
     })().finally(() => {
       delete this._loadingModules[moduleId];
     });

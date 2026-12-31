@@ -529,7 +529,6 @@ const LarpModule = {
       }
     }
 
-    document.querySelector('.bottom-nav')?.classList.remove('translate-y-full', 'pointer-events-none');
     this.renderView();
   },
 
@@ -2963,3 +2962,5 @@ const LarpModule = {
     });
   }
 };
+
+window.LarpModule = LarpModule;
