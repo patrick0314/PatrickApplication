@@ -3,13 +3,15 @@
  * Modular Registry, Navigation, Theme, and Notification Management
  */
 const App = {
-  APP_VERSION: 'v83',
+  APP_VERSION: 'v84',
   activeTab: 'dashboard',
   _loadedAssets: {},
   _loadedModules: {},
   _loadingModules: {},
   _pendingRoute: null,
   _lightboxState: null,
+  _modalBackStack: [],
+  _suppressNextPopstate: false,
   pwa: {
     deferredPrompt: null,
     swReg: null,
@@ -187,7 +189,20 @@ const App = {
     this.render();
     this.scheduleFavoritePrefetch();
 
-    window.addEventListener('popstate', () => this.handleRouteUpdate());
+    window.addEventListener('popstate', () => {
+      if (this._suppressNextPopstate) {
+        this._suppressNextPopstate = false;
+        return;
+      }
+      if (this._modalBackStack.length > 0) {
+        const top = this._modalBackStack.pop();
+        try {
+          if (top && typeof top.closeFn === 'function') top.closeFn(true);
+        } catch (e) {}
+        return;
+      }
+      this.handleRouteUpdate();
+    });
     window.addEventListener('hashchange', () => this.handleRouteUpdate());
 
     window.addEventListener('myapp:storage-updated', () => {
@@ -727,9 +742,35 @@ const App = {
     this.openInstallGuideModal();
   },
 
-  openInstallGuideModal() {
+  pushModalBackHandler(id, closeFn) {
+    this._modalBackStack = this._modalBackStack.filter(item => item.id !== id);
+    this._modalBackStack.push({ id, closeFn });
+    try {
+      history.pushState({ __modalBackId: id }, '', window.location.href);
+    } catch (e) {}
+  },
+
+  popModalBackHandler(id, fromPopstate = false) {
+    const idx = this._modalBackStack.findIndex(item => item.id === id);
+    if (idx >= 0) this._modalBackStack.splice(idx, 1);
+    if (!fromPopstate && history.state && history.state.__modalBackId === id) {
+      this._suppressNextPopstate = true;
+      try {
+        history.back();
+      } catch (e) {
+        this._suppressNextPopstate = false;
+      }
+    }
+  },
+
+  closeInstallGuideModal(fromPopstate = false) {
     const existing = document.getElementById('pwa-install-guide-modal');
     if (existing) existing.remove();
+    this.popModalBackHandler('pwa-install-guide-modal', fromPopstate);
+  },
+
+  openInstallGuideModal() {
+    this.closeInstallGuideModal(true);
 
     const isIOS = this.isIOS();
     const isInApp = this.isInAppBrowser();
@@ -737,7 +778,7 @@ const App = {
     const modal = document.createElement('div');
     modal.id = 'pwa-install-guide-modal';
     modal.className = 'fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/65 backdrop-blur-sm p-4 fade-in';
-    modal.onclick = (e) => { if (e.target === modal) modal.remove(); };
+    modal.onclick = (e) => { if (e.target === modal) this.closeInstallGuideModal(false); };
 
     modal.innerHTML = `
       <div class="w-full max-w-sm rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-2xl p-5 space-y-4">
@@ -749,7 +790,7 @@ const App = {
               <p class="text-[11px] text-slate-500 dark:text-slate-400">完全免費 · iOS / Android 皆可全螢幕使用</p>
             </div>
           </div>
-          <button onclick="document.getElementById('pwa-install-guide-modal')?.remove()" class="tap-scale w-8 h-8 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-500 flex items-center justify-center text-sm font-bold">✕</button>
+          <button onclick="App.closeInstallGuideModal(false)" class="tap-scale w-8 h-8 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-500 flex items-center justify-center text-sm font-bold">✕</button>
         </div>
 
         ${isInApp ? `
@@ -788,7 +829,7 @@ const App = {
         `}
 
         <button
-          onclick="document.getElementById('pwa-install-guide-modal')?.remove()"
+          onclick="App.closeInstallGuideModal(false)"
           class="tap-scale w-full py-3 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black shadow-md shadow-indigo-600/25"
         >
           我知道了
@@ -797,6 +838,7 @@ const App = {
     `;
 
     document.body.appendChild(modal);
+    this.pushModalBackHandler('pwa-install-guide-modal', (fromPop) => this.closeInstallGuideModal(fromPop));
   },
 
   showUpdateBanner(worker) {
@@ -1209,6 +1251,7 @@ const App = {
 
     this._lightboxState = { items: normalized, index: idx, keyHandler };
     document.body.appendChild(overlay);
+    this.pushModalBackHandler('global-photo-lightbox', (fromPop) => this.closeLightbox(fromPop));
     this._renderLightboxContent();
   },
 
@@ -1219,13 +1262,14 @@ const App = {
     this._renderLightboxContent();
   },
 
-  closeLightbox() {
+  closeLightbox(fromPopstate = false) {
     const existing = document.getElementById('global-photo-lightbox');
     if (existing) existing.remove();
     if (this._lightboxState && this._lightboxState.keyHandler) {
       document.removeEventListener('keydown', this._lightboxState.keyHandler);
     }
     this._lightboxState = null;
+    this.popModalBackHandler('global-photo-lightbox', fromPopstate);
   },
 
   _renderLightboxContent() {

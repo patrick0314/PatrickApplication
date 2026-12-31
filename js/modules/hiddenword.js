@@ -1743,8 +1743,18 @@ const HiddenWordModule = {
   renderView() {
     const container = document.getElementById('module-content');
     if (!container || !window.App || App.activeTab !== 'hiddenword') return;
-    container.innerHTML = this.render();
-    if (window.lucide) lucide.createIcons();
+    const viewKey = `${this.state.currentView}|${this.state.roundPhase}|${this.state.turnIndex}`;
+    const isSameView = this._lastViewKey === viewKey;
+    this._lastViewKey = viewKey;
+    const paint = () => {
+      container.innerHTML = this.render();
+      if (window.lucide) lucide.createIcons();
+    };
+    if (isSameView && typeof App.renderSilent === 'function') {
+      App.renderSilent(paint);
+    } else {
+      paint();
+    }
   }
 };
 

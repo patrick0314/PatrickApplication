@@ -1328,14 +1328,24 @@ const ArthurModule = {
   },
 
   renderView() {
-    App.render();
+    const viewKey = `${this.state.currentView}|${this.state.gameData ? this.state.gameData.phase : ''}`;
+    const isSameView = this._lastViewKey === viewKey;
+    this._lastViewKey = viewKey;
+    App.render({ silent: isSameView });
   },
 
   updateGameUI() {
     const container = document.getElementById('module-content');
     if (container && this.state.currentView === 'game') {
-      container.innerHTML = this.renderGameView();
-      if (window.lucide) lucide.createIcons();
+      const paint = () => {
+        container.innerHTML = this.renderGameView();
+        if (window.lucide) lucide.createIcons();
+      };
+      if (window.App && typeof App.renderSilent === 'function') {
+        App.renderSilent(paint);
+      } else {
+        paint();
+      }
     }
   },
 

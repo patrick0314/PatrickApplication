@@ -669,21 +669,20 @@ const LarpModule = {
           </div>
         </div>
 
-        <!-- Search Input -->
+        <!-- Search Input (In-place updates only — 100% zh-TW IME / focus safe!) -->
         <div class="relative">
           <i data-lucide="search" class="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400"></i>
           <input 
+            id="larp-search-input"
             type="text" 
             placeholder="搜尋劇本名稱、流派、標籤..."
-            value="${this.state.searchQuery}"
+            value="${this.state.searchQuery.replace(/"/g, '&quot;')}"
             oninput="LarpModule.handleSearch(this.value)"
             class="w-full pl-9 pr-8 py-2.5 rounded-2xl bg-white dark:bg-slate-800/90 border border-slate-200 dark:border-slate-800 text-xs font-medium text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500 shadow-sm"
           >
-          ${this.state.searchQuery ? `
-            <button onclick="LarpModule.clearSearch()" class="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 tap-scale">
-              <i data-lucide="x" class="w-4 h-4"></i>
-            </button>
-          ` : ''}
+          <button id="larp-search-clear" onclick="LarpModule.clearSearch()" class="${this.state.searchQuery ? '' : 'hidden'} absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 tap-scale" title="清除搜尋">
+            <i data-lucide="x" class="w-4 h-4"></i>
+          </button>
         </div>
 
         <!-- Filter Pills Bar (Scrollable horizontally) -->
@@ -789,35 +788,63 @@ const LarpModule = {
           </div>
         </div>
 
-        <!-- Script Cards List -->
-        <div class="space-y-3 pt-1">
-          ${this.state.scripts.length === 0 ? `
-            <div class="text-center py-16 rounded-3xl bg-white dark:bg-slate-800/90 border border-slate-100 dark:border-slate-800 space-y-3 px-6 shadow-sm">
-              <span class="text-5xl">🎭</span>
-              <h4 class="text-sm font-black text-slate-800 dark:text-white">目前尚無任何劇本</h4>
-              <p class="text-xs text-slate-500 dark:text-slate-400 max-w-xs mx-auto leading-relaxed">
-                資料庫乾淨純淨，點擊下方「新增劇本」即可發布您的第一本劇本！
-              </p>
-              <button 
-                onclick="LarpModule.handleClickCreateScript()" 
-                class="tap-scale inline-flex items-center space-x-1.5 px-4 py-2.5 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-600 text-white font-bold text-xs shadow-md shadow-emerald-500/20"
-              >
-                <i data-lucide="plus" class="w-4 h-4"></i>
-                <span>立即建立新劇本</span>
-              </button>
-            </div>
-          ` : filteredScripts.length === 0 ? `
-            <div class="text-center py-12 rounded-3xl bg-white dark:bg-slate-800/90 border border-slate-100 dark:border-slate-800 space-y-3">
-              <span class="text-4xl">🔍</span>
-              <p class="text-xs font-bold text-slate-600 dark:text-slate-300">查無符合條件的劇本</p>
-              <button onclick="LarpModule.resetFilters()" class="text-xs font-bold text-emerald-600 dark:text-emerald-400 underline">
-                清除所有篩選條件
-              </button>
-            </div>
-          ` : filteredScripts.map(s => this.renderScriptCard(s)).join('')}
+        <!-- Script Cards List (Updated in-place on search without breaking IME focus) -->
+        <div id="larp-scripts-results" class="space-y-3 pt-1">
+          ${this.renderScriptsResultsHTML(filteredScripts)}
         </div>
       </div>
     `;
+  },
+
+  renderScriptsResultsHTML(filteredScripts) {
+    if (this.state.scripts.length === 0) {
+      return `
+        <div class="text-center py-16 rounded-3xl bg-white dark:bg-slate-800/90 border border-slate-100 dark:border-slate-800 space-y-3 px-6 shadow-sm">
+          <span class="text-5xl">🎭</span>
+          <h4 class="text-sm font-black text-slate-800 dark:text-white">目前尚無任何劇本</h4>
+          <p class="text-xs text-slate-500 dark:text-slate-400 max-w-xs mx-auto leading-relaxed">
+            資料庫乾淨純淨，點擊下方「新增劇本」即可發布您的第一本劇本！
+          </p>
+          <button 
+            onclick="LarpModule.handleClickCreateScript()" 
+            class="tap-scale inline-flex items-center space-x-1.5 px-4 py-2.5 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-600 text-white font-bold text-xs shadow-md shadow-emerald-500/20"
+          >
+            <i data-lucide="plus" class="w-4 h-4"></i>
+            <span>立即建立新劇本</span>
+          </button>
+        </div>
+      `;
+    }
+    if (filteredScripts.length === 0) {
+      return `
+        <div class="text-center py-12 rounded-3xl bg-white dark:bg-slate-800/90 border border-slate-100 dark:border-slate-800 space-y-3">
+          <span class="text-4xl">🔍</span>
+          <p class="text-xs font-bold text-slate-600 dark:text-slate-300">查無符合條件的劇本</p>
+          <button onclick="LarpModule.resetFilters()" class="text-xs font-bold text-emerald-600 dark:text-emerald-400 underline">
+            清除所有篩選條件
+          </button>
+        </div>
+      `;
+    }
+    return filteredScripts.map(s => this.renderScriptCard(s)).join('');
+  },
+
+  updateScriptsResultsInPlace() {
+    const listEl = document.getElementById('larp-scripts-results');
+    if (!listEl) {
+      this.renderViewSilent();
+      return;
+    }
+    listEl.innerHTML = this.renderScriptsResultsHTML(this.getFilteredScripts());
+    if (window.lucide) lucide.createIcons();
+  },
+
+  renderViewSilent() {
+    if (window.App && typeof App.renderSilent === 'function') {
+      App.renderSilent(() => this.renderView());
+    } else {
+      this.renderView();
+    }
   },
 
   // Single Script Card in List
@@ -1940,20 +1967,32 @@ const LarpModule = {
     return '';
   },
 
-  // Logic & Event Handlers
+  // Logic & Event Handlers (In-place search + zero-flash filter updates!)
   handleSearch(val) {
     this.state.searchQuery = val;
-    this.renderView();
+    const clearBtn = document.getElementById('larp-search-clear');
+    if (clearBtn) clearBtn.classList.toggle('hidden', !val);
+    if (this._searchTimer) clearTimeout(this._searchTimer);
+    this._searchTimer = setTimeout(() => {
+      this.updateScriptsResultsInPlace();
+    }, 120);
   },
 
   clearSearch() {
     this.state.searchQuery = '';
-    this.renderView();
+    const input = document.getElementById('larp-search-input');
+    if (input) {
+      input.value = '';
+      input.focus();
+    }
+    const clearBtn = document.getElementById('larp-search-clear');
+    if (clearBtn) clearBtn.classList.add('hidden');
+    this.updateScriptsResultsInPlace();
   },
 
   setFilterGenre(genre) {
     this.state.filterGenre = genre;
-    this.renderView();
+    this.renderViewSilent();
   },
 
   setFilterType(type) {
@@ -1963,7 +2002,7 @@ const LarpModule = {
   toggleFilterType(type) {
     if (type === 'all') {
       this.state.filterTypes = [];
-      this.renderView();
+      this.renderViewSilent();
       return;
     }
     if (!Array.isArray(this.state.filterTypes)) {
@@ -1975,22 +2014,22 @@ const LarpModule = {
     } else {
       this.state.filterTypes.push(type);
     }
-    this.renderView();
+    this.renderViewSilent();
   },
 
   setFilterStatus(status) {
     this.state.filterStatus = status;
-    this.renderView();
+    this.renderViewSilent();
   },
 
   setFilterPlayers(val) {
     this.state.filterPlayers = val;
-    this.renderView();
+    this.renderViewSilent();
   },
 
   setSortBy(val) {
     this.state.sortBy = val;
-    this.renderView();
+    this.renderViewSilent();
   },
 
   resetFilters() {
@@ -2000,7 +2039,7 @@ const LarpModule = {
     this.state.filterStatus = 'all';
     this.state.filterPlayers = 'all';
     this.state.sortBy = 'rating';
-    this.renderView();
+    this.renderViewSilent();
   },
 
   getFilteredScripts() {
@@ -2115,7 +2154,7 @@ const LarpModule = {
 
   revealSpoiler(reviewId) {
     this.state.revealedSpoilers.add(reviewId);
-    this.renderView();
+    this.renderViewSilent();
   },
 
   openCoverLightbox(scriptId) {

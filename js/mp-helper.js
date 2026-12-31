@@ -145,9 +145,16 @@ const MpRoomHelper = {
     }
   },
 
-  openQrModal(gameId, roomCode, gameName = '多人房間') {
+  closeQrModal(fromPopstate = false) {
     const existing = document.getElementById('mp-qr-modal');
     if (existing) existing.remove();
+    if (window.App && typeof App.popModalBackHandler === 'function') {
+      App.popModalBackHandler('mp-qr-modal', fromPopstate);
+    }
+  },
+
+  openQrModal(gameId, roomCode, gameName = '多人房間') {
+    this.closeQrModal(true);
 
     const cleanCode = String(roomCode || '').trim().toUpperCase();
     const joinUrl = this.getJoinUrl(gameId, cleanCode);
@@ -156,7 +163,7 @@ const MpRoomHelper = {
     const modal = document.createElement('div');
     modal.id = 'mp-qr-modal';
     modal.className = 'fixed inset-0 z-50 flex items-center justify-center bg-slate-900/70 backdrop-blur-sm p-4 fade-in';
-    modal.onclick = (e) => { if (e.target === modal) modal.remove(); };
+    modal.onclick = (e) => { if (e.target === modal) this.closeQrModal(false); };
 
     const safeName = String(gameName).replace(/</g, '&lt;').replace(/>/g, '&gt;');
     const safeCode = cleanCode.replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -168,7 +175,7 @@ const MpRoomHelper = {
             <div class="text-xs font-extrabold text-indigo-600 dark:text-indigo-400">${safeName}</div>
             <h3 class="text-base font-black text-slate-900 dark:text-white">掃碼快速進房</h3>
           </div>
-          <button onclick="document.getElementById('mp-qr-modal')?.remove()" class="tap-scale w-8 h-8 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-500 flex items-center justify-center text-sm font-bold">✕</button>
+          <button onclick="MpRoomHelper.closeQrModal(false)" class="tap-scale w-8 h-8 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-500 flex items-center justify-center text-sm font-bold">✕</button>
         </div>
 
         <div class="inline-flex items-center justify-center p-3 rounded-2xl bg-white border-2 border-slate-200 shadow-inner">
@@ -189,7 +196,7 @@ const MpRoomHelper = {
             🔗 複製連結
           </button>
           <button
-            onclick="document.getElementById('mp-qr-modal')?.remove()"
+            onclick="MpRoomHelper.closeQrModal(false)"
             class="tap-scale py-2.5 px-3 rounded-2xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-bold"
           >
             關閉
@@ -199,6 +206,9 @@ const MpRoomHelper = {
     `;
 
     document.body.appendChild(modal);
+    if (window.App && typeof App.pushModalBackHandler === 'function') {
+      App.pushModalBackHandler('mp-qr-modal', (fromPop) => this.closeQrModal(fromPop));
+    }
   },
 
   setConnectionState(gameId, status) {

@@ -1186,7 +1186,10 @@ const CodenamesModule = {
   },
 
   renderView() {
-    App.render();
+    const viewKey = `${this.state.currentView}|${this.state.gamePhase}`;
+    const isSameView = this._lastViewKey === viewKey;
+    this._lastViewKey = viewKey;
+    App.render({ silent: isSameView });
   },
 
   // View 1: Lobby Screen
