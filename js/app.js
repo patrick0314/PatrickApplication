@@ -3,7 +3,7 @@
  * Modular Registry, Navigation, Theme, and Notification Management
  */
 const App = {
-  APP_VERSION: 'v82',
+  APP_VERSION: 'v83',
   activeTab: 'dashboard',
   _loadedAssets: {},
   _loadedModules: {},
@@ -1045,20 +1045,22 @@ const App = {
 
   showCloudUpdatePill(message, onApply) {
     this.hideCloudUpdatePill();
-    const pill = document.createElement('div');
-    pill.id = 'global-cloud-update-pill';
-    pill.className = 'fixed top-16 left-1/2 -translate-x-1/2 z-40 flex items-center gap-2 pl-3.5 pr-2 py-1.5 rounded-full bg-indigo-600/95 text-white shadow-xl shadow-indigo-600/30 backdrop-blur-md text-xs font-extrabold max-w-[92vw] fade-in';
+    const wrap = document.createElement('div');
+    wrap.id = 'global-cloud-update-pill';
+    wrap.className = 'fixed top-16 inset-x-0 z-50 flex justify-center px-4 pointer-events-none';
     const safeMsg = String(message || '雲端有新內容，點此刷新').replace(/</g, '&lt;');
-    pill.innerHTML = `
-      <button id="global-cloud-update-apply" class="tap-scale flex items-center gap-1.5 truncate">
-        <span>✨</span>
-        <span class="truncate">${safeMsg}</span>
-      </button>
-      <button onclick="App.hideCloudUpdatePill()" class="tap-scale w-6 h-6 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center text-[10px] shrink-0" title="關閉">
-        ✕
-      </button>
+    wrap.innerHTML = `
+      <div class="pointer-events-auto flex items-center gap-2 pl-3.5 pr-2 py-2 rounded-full bg-indigo-600 text-white border border-indigo-400/40 shadow-2xl shadow-indigo-950/50 text-xs font-extrabold max-w-full fade-in">
+        <button id="global-cloud-update-apply" class="tap-scale flex items-center gap-1.5 truncate">
+          <span>✨</span>
+          <span class="truncate">${safeMsg}</span>
+        </button>
+        <button onclick="App.hideCloudUpdatePill()" class="tap-scale w-6 h-6 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center text-[10px] shrink-0" title="關閉">
+          ✕
+        </button>
+      </div>
     `;
-    document.body.appendChild(pill);
+    document.body.appendChild(wrap);
     const applyBtn = document.getElementById('global-cloud-update-apply');
     if (applyBtn) {
       applyBtn.onclick = () => {
