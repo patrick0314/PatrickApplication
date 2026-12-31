@@ -188,12 +188,17 @@ const ArthurModule = {
 
       client.on('connect', () => {
         this.state.connected = true;
+        if (window.MpRoomHelper) MpRoomHelper.setConnectionState('arthur', 'connected');
         client.subscribe(topic, { qos: 1 }, (err) => {
           if (!err) {
             this.startPingMeasurement();
             if (callback) callback(true);
           }
         });
+      });
+
+      client.on('reconnect', () => {
+        if (window.MpRoomHelper) MpRoomHelper.setConnectionState('arthur', 'reconnecting');
       });
 
       client.on('message', (t, msg) => {
@@ -207,11 +212,26 @@ const ArthurModule = {
 
       client.on('error', (err) => {
         console.warn('[Arthur MQTT Error]', err);
+        if (window.MpRoomHelper) MpRoomHelper.setConnectionState('arthur', 'reconnecting');
       });
 
       client.on('close', () => {
         this.state.connected = false;
+        if (window.MpRoomHelper) MpRoomHelper.setConnectionState('arthur', this.state.roomId ? 'reconnecting' : 'offline');
       });
+
+      if (window.MpRoomHelper) {
+        MpRoomHelper.registerAutoReconnect('arthur', () => {
+          if (this.state.roomId && (!this.state.connected || !this.state.client || !this.state.client.connected)) {
+            MpRoomHelper.setConnectionState('arthur', 'reconnecting');
+            if (this.state.client && typeof this.state.client.reconnect === 'function') {
+              this.state.client.reconnect();
+            } else {
+              this.connectBroker(this.state.roomId);
+            }
+          }
+        });
+      }
 
     } catch (err) {
       console.error('[Arthur MQTT Init Failed]', err);
@@ -528,6 +548,12 @@ const ArthurModule = {
   },
 
   // Lobby actions
+  autoJoinRoom(code) {
+    const clean = String(code || '').trim().toUpperCase();
+    if (!clean || this.state.roomId === clean) return;
+    this.joinRoom(clean);
+  },
+
   createRoom() {
     const settings = StorageManager.get('settings', { userName: 'default' });
     const name = settings.userName || 'default';
@@ -1462,6 +1488,8 @@ const ArthurModule = {
             </span>
           </div>
         </div>
+
+        ${window.MpRoomHelper ? MpRoomHelper.renderRoomBar('arthur', this.state.roomId, '亞瑟傳奇') : ''}
 
         <!-- Player Roster (Accurate dynamic count in title) -->
         <div class="rounded-3xl bg-white dark:bg-slate-800/90 p-4 border border-slate-100 dark:border-slate-800 shadow-sm space-y-3">

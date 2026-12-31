@@ -386,22 +386,46 @@ const WerewolfModule = {
       client.on('connect', () => {
         console.log('[Werewolf] Connected to broker successfully!');
         this.state.connected = true;
+        if (window.MpRoomHelper) MpRoomHelper.setConnectionState('werewolf', 'connected');
         this.startPingInterval();
         if (callback) callback();
         this.updateRoomUI();
       });
 
+      client.on('reconnect', () => {
+        if (window.MpRoomHelper) MpRoomHelper.setConnectionState('werewolf', 'reconnecting');
+      });
+
       client.on('error', (err) => {
         console.error('[Werewolf] Connection error:', err);
         this.state.connected = false;
+        if (window.MpRoomHelper) MpRoomHelper.setConnectionState('werewolf', 'reconnecting');
         this.state.brokerIndex = (this.state.brokerIndex + 1) % this.brokers.length;
         this.updateRoomUI();
       });
 
       client.on('close', () => {
         this.state.connected = false;
+        if (window.MpRoomHelper) MpRoomHelper.setConnectionState('werewolf', this.state.roomId ? 'reconnecting' : 'offline');
         this.updateRoomUI();
       });
+
+      if (window.MpRoomHelper) {
+        MpRoomHelper.registerAutoReconnect('werewolf', () => {
+          if (this.state.roomId && (!this.state.connected || !this.state.client || !this.state.client.connected)) {
+            MpRoomHelper.setConnectionState('werewolf', 'reconnecting');
+            if (this.state.client && typeof this.state.client.reconnect === 'function') {
+              this.state.client.reconnect();
+            } else {
+              this.connectBroker(() => {
+                if (this.state.client && this.state.roomId) {
+                  this.state.client.subscribe(this.getRoomTopic(this.state.roomId));
+                }
+              });
+            }
+          }
+        });
+      }
 
       client.on('message', (topic, payload) => {
         this.handleIncomingMessage(topic, payload);
@@ -425,6 +449,12 @@ const WerewolfModule = {
         this.state.client.publish(this.getRoomTopic(this.state.roomId), pingMsg);
       }
     }, 8000);
+  },
+
+  autoJoinRoom(code) {
+    const clean = String(code || '').trim().toUpperCase();
+    if (!clean || this.state.roomId === clean) return;
+    this.joinRoom(clean);
   },
 
   // Create Room
@@ -1203,6 +1233,8 @@ const WerewolfModule = {
             </span>
           </div>
         </div>
+
+        ${window.MpRoomHelper ? MpRoomHelper.renderRoomBar('werewolf', this.state.roomId, '一夜狼人殺') : ''}
 
         <!-- Player Roster (Accurate dynamic count in title) -->
         <div class="rounded-3xl bg-white dark:bg-slate-800/90 p-4 border border-slate-100 dark:border-slate-800 shadow-sm space-y-3">

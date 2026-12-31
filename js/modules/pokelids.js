@@ -1531,30 +1531,33 @@ const PokelidsModule = {
   // Lightbox & Share / Copy Helpers
   // =========================================================================
   openLightbox(imgUrl, caption = '', lidId = null) {
-    const existing = document.getElementById('pokelids-lightbox');
-    if (existing) existing.remove();
+    // Automatically assemble full swipeable photo gallery for this lid when available!
+    const targetLidId = lidId || (this.state.currentView === 'detail' ? this.state.selectedLidId : null);
+    let gallery = [];
+    if (targetLidId) {
+      const photos = this.getLidPhotos(targetLidId, false) || [];
+      gallery = photos.map(p => ({
+        url: p.src,
+        caption: [p.userName, p.visitedDate].filter(Boolean).join(' · '),
+        actionLabel: lidId ? '📍 前往此井蓋頁面' : null,
+        onAction: lidId ? () => this.openDetail(lidId) : null
+      }));
+    }
 
-    const lb = document.createElement('div');
-    lb.id = 'pokelids-lightbox';
-    lb.className = 'fixed inset-0 z-[70] bg-slate-950/92 backdrop-blur-md flex flex-col items-center justify-center p-4 fade-in';
-    lb.innerHTML = `
-      <button onclick="document.getElementById('pokelids-lightbox')?.remove()" class="absolute top-5 right-5 w-10 h-10 rounded-full bg-white/15 text-white flex items-center justify-center tap-scale">
-        <i data-lucide="x" class="w-5 h-5"></i>
-      </button>
-      <img src="${imgUrl}" alt="" class="max-w-full max-h-[75vh] rounded-2xl shadow-2xl object-contain" />
-      ${caption ? `<p class="text-xs font-bold text-white/90 mt-4 text-center">${this.escapeHtml(caption)}</p>` : ''}
-      ${lidId ? `
-        <button onclick="document.getElementById('pokelids-lightbox')?.remove(); PokelidsModule.openDetail('${lidId}')" class="mt-3 px-4 py-2 rounded-full bg-white/15 hover:bg-white/25 text-white text-xs font-bold tap-scale flex items-center space-x-1.5">
-          <i data-lucide="map-pin" class="w-3.5 h-3.5"></i>
-          <span>前往此井蓋頁面</span>
-        </button>
-      ` : ''}
-    `;
-    lb.onclick = (e) => {
-      if (e.target === lb) lb.remove();
-    };
-    document.body.appendChild(lb);
-    if (window.lucide) lucide.createIcons();
+    let startIdx = gallery.findIndex(item => item.url === imgUrl);
+    if (startIdx < 0) {
+      gallery = [{
+        url: imgUrl,
+        caption,
+        actionLabel: lidId ? '📍 前往此井蓋頁面' : null,
+        onAction: lidId ? () => this.openDetail(lidId) : null
+      }];
+      startIdx = 0;
+    }
+
+    if (window.App && typeof App.openLightbox === 'function') {
+      App.openLightbox(gallery, startIdx);
+    }
   },
 
   copyText(text, successMsg = '已複製到剪貼簿') {

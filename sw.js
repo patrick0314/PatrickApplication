@@ -1,10 +1,13 @@
-const CACHE_NAME = 'my-app-v77';
+const CACHE_NAME = 'my-app-v78';
 const ASSETS_TO_CACHE = [
   './',
   './index.html',
   './manifest.json',
+  './css/tailwind.min.css',
   './css/styles.css',
   './js/vendor/mqtt.min.js',
+  './js/vendor/qrcode.min.js',
+  './js/mp-helper.js',
   './js/storage.js',
   './js/cloud.js',
   './js/auth.js',

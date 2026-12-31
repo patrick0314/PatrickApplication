@@ -3,12 +3,76 @@
  * Modular Registry, Navigation, Theme, and Notification Management
  */
 const App = {
-  APP_VERSION: 'v77',
+  APP_VERSION: 'v78',
   activeTab: 'dashboard',
+  _loadedAssets: {},
+  _loadingModules: {},
+  _pendingRoute: null,
+  _lightboxState: null,
   pwa: {
     deferredPrompt: null,
     swReg: null,
     waitingWorker: null
+  },
+
+  // Lazy-loaded feature module dependency manifest (keeps initial boot < 85KB!)
+  MODULE_DEPS: {
+    werewolf: {
+      global: 'WerewolfModule',
+      scripts: ['js/vendor/mqtt.min.js', 'js/vendor/qrcode.min.js', 'js/mp-helper.js', 'js/modules/werewolf.js']
+    },
+    codenames: {
+      global: 'CodenamesModule',
+      scripts: ['js/vendor/mqtt.min.js', 'js/vendor/qrcode.min.js', 'js/mp-helper.js', 'js/modules/codenames.js']
+    },
+    arthur: {
+      global: 'ArthurModule',
+      scripts: ['js/vendor/mqtt.min.js', 'js/vendor/qrcode.min.js', 'js/mp-helper.js', 'js/modules/arthur.js']
+    },
+    colortone: {
+      global: 'ColorToneModule',
+      scripts: ['js/vendor/mqtt.min.js', 'js/vendor/qrcode.min.js', 'js/mp-helper.js', 'js/modules/colortone.js']
+    },
+    hiddenword: {
+      global: 'HiddenWordModule',
+      scripts: ['js/vendor/mqtt.min.js', 'js/vendor/qrcode.min.js', 'js/mp-helper.js', 'js/modules/hiddenword.js']
+    },
+    larp: {
+      global: 'LarpModule',
+      scripts: ['js/modules/larp.js']
+    },
+    pokelids: {
+      global: 'PokelidsModule',
+      styles: [
+        'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css',
+        'https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css'
+      ],
+      scripts: [
+        'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js',
+        'https://unpkg.com/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js',
+        'js/modules/pokelids.js'
+      ]
+    },
+    pokecenters: {
+      global: 'PokecentersModule',
+      styles: [
+        'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css',
+        'https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css'
+      ],
+      scripts: [
+        'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js',
+        'https://unpkg.com/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js',
+        'js/modules/pokecenters.js'
+      ]
+    },
+    pokopia: {
+      global: 'PokopiaModule',
+      scripts: ['js/modules/pokopia.js']
+    },
+    whitelist: {
+      global: 'WhitelistModule',
+      scripts: ['js/modules/whitelist.js']
+    }
   },
 
   // Primary Bottom Nav Tab IDs
@@ -143,26 +207,131 @@ const App = {
         const tab = segments[0] ? segments[0].toLowerCase() : null;
         const subId = segments[1] ? decodeURIComponent(segments[1]) : null;
         let queryScript = null;
+        let roomCode = null;
         if (queryPart) {
           const params = new URLSearchParams(queryPart);
           queryScript = params.get('script') || params.get('id');
+          roomCode = params.get('room');
         }
-        return { tab, scriptId: subId || queryScript };
+        return { tab, scriptId: subId || queryScript, roomCode };
       }
 
       const searchParams = new URLSearchParams(window.location.search);
       const searchScript = searchParams.get('script') || searchParams.get('id');
       const searchTab = searchParams.get('tab');
+      const searchRoom = searchParams.get('room');
       if (searchScript) {
-        return { tab: searchTab ? searchTab.toLowerCase() : 'larp', scriptId: searchScript };
+        return { tab: searchTab ? searchTab.toLowerCase() : 'larp', scriptId: searchScript, roomCode: searchRoom };
       }
       if (searchTab) {
-        return { tab: searchTab.toLowerCase(), scriptId: null };
+        return { tab: searchTab.toLowerCase(), scriptId: null, roomCode: searchRoom };
       }
     } catch (e) {
       console.warn('[Router] Failed to parse route:', e);
     }
     return null;
+  },
+
+  isModuleLoaded(moduleId) {
+    const dep = this.MODULE_DEPS[moduleId];
+    if (!dep) return true;
+    return !!window[dep.global];
+  },
+
+  loadStyleOnce(href) {
+    if (this._loadedAssets[href]) return this._loadedAssets[href];
+    const p = new Promise((resolve) => {
+      if (document.querySelector(`link[href="${href}"]`)) {
+        resolve();
+        return;
+      }
+      const link = document.createElement('link');
+      link.rel = 'stylesheet';
+      link.href = href;
+      if (href.startsWith('http')) link.crossOrigin = 'anonymous';
+      link.onload = () => resolve();
+      link.onerror = () => resolve();
+      document.head.appendChild(link);
+    });
+    this._loadedAssets[href] = p;
+    return p;
+  },
+
+  loadScriptOnce(src) {
+    if (this._loadedAssets[src]) return this._loadedAssets[src];
+    const finalSrc = src.startsWith('http') ? src : `${src}?v=${this.APP_VERSION}`;
+    const p = new Promise((resolve, reject) => {
+      const existing = document.querySelector(`script[data-lazy-src="${src}"]`);
+      if (existing) {
+        resolve();
+        return;
+      }
+      const s = document.createElement('script');
+      s.src = finalSrc;
+      s.dataset.lazySrc = src;
+      if (src.startsWith('http')) s.crossOrigin = 'anonymous';
+      s.onload = () => resolve();
+      s.onerror = () => {
+        delete this._loadedAssets[src];
+        reject(new Error(`Failed to load ${src}`));
+      };
+      document.head.appendChild(s);
+    });
+    this._loadedAssets[src] = p;
+    return p;
+  },
+
+  async loadModule(moduleId) {
+    const dep = this.MODULE_DEPS[moduleId];
+    if (!dep || window[dep.global]) return true;
+    if (this._loadingModules[moduleId]) return this._loadingModules[moduleId];
+
+    const promise = (async () => {
+      if (Array.isArray(dep.styles)) {
+        await Promise.all(dep.styles.map(href => this.loadStyleOnce(href)));
+      }
+      for (const src of (dep.scripts || [])) {
+        await this.loadScriptOnce(src);
+      }
+      return !!window[dep.global];
+    })().finally(() => {
+      delete this._loadingModules[moduleId];
+    });
+
+    this._loadingModules[moduleId] = promise;
+    return promise;
+  },
+
+  applyRouteToLoadedModule(tab, route) {
+    if (!route) return;
+    if (tab === 'larp' && window.LarpModule) {
+      if (route.scriptId) {
+        LarpModule.state.currentView = 'detail';
+        LarpModule.state.selectedScriptId = route.scriptId;
+      } else if (LarpModule.state.currentView !== 'list') {
+        LarpModule.state.currentView = 'list';
+      }
+    } else if (tab === 'pokelids' && window.PokelidsModule) {
+      if (route.scriptId) {
+        PokelidsModule.state.currentView = 'detail';
+        PokelidsModule.state.selectedLidId = route.scriptId;
+      } else if (PokelidsModule.state.currentView === 'detail') {
+        PokelidsModule.state.currentView = PokelidsModule.state.activeSubTab || 'map';
+      }
+    } else if (tab === 'pokecenters' && window.PokecentersModule) {
+      if (route.scriptId) {
+        PokecentersModule.state.currentView = 'detail';
+        PokecentersModule.state.selectedCenterId = route.scriptId;
+      } else if (PokecentersModule.state.currentView === 'detail') {
+        PokecentersModule.state.currentView = PokecentersModule.state.activeSubTab || 'map';
+      }
+    } else if (route.roomCode) {
+      const dep = this.MODULE_DEPS[tab];
+      const modGlobal = dep ? window[dep.global] : null;
+      if (modGlobal && typeof modGlobal.autoJoinRoom === 'function') {
+        setTimeout(() => modGlobal.autoJoinRoom(route.roomCode), 80);
+      }
+    }
   },
 
   handleInitialRoute() {
@@ -172,15 +341,10 @@ const App = {
     const targetModule = this.modules.find(m => m.id === route.tab);
     if (targetModule) {
       this.activeTab = targetModule.id;
-      if (targetModule.id === 'larp' && route.scriptId && window.LarpModule) {
-        LarpModule.state.currentView = 'detail';
-        LarpModule.state.selectedScriptId = route.scriptId;
-      } else if (targetModule.id === 'pokelids' && route.scriptId && window.PokelidsModule) {
-        PokelidsModule.state.currentView = 'detail';
-        PokelidsModule.state.selectedLidId = route.scriptId;
-      } else if (targetModule.id === 'pokecenters' && route.scriptId && window.PokecentersModule) {
-        PokecentersModule.state.currentView = 'detail';
-        PokecentersModule.state.selectedCenterId = route.scriptId;
+      this._pendingRoute = route;
+      if (this.isModuleLoaded(targetModule.id)) {
+        this.applyRouteToLoadedModule(targetModule.id, route);
+        this._pendingRoute = null;
       }
     }
   },
@@ -188,75 +352,54 @@ const App = {
   handleRouteUpdate() {
     const route = this.parseRoute();
     const targetTab = (route && route.tab && this.modules.some(m => m.id === route.tab)) ? route.tab : 'dashboard';
-    const targetScriptId = (targetTab === 'larp' && route) ? route.scriptId : null;
-    const targetLidId = (targetTab === 'pokelids' && route) ? route.scriptId : null;
-    const targetCenterId = (targetTab === 'pokecenters' && route) ? route.scriptId : null;
 
-    let needsRender = false;
+    this.activeTab = targetTab;
+    this._pendingRoute = route;
 
-    if (this.activeTab !== targetTab) {
-      this.activeTab = targetTab;
-      needsRender = true;
+    if (this.isModuleLoaded(targetTab)) {
+      this.applyRouteToLoadedModule(targetTab, route);
+      this._pendingRoute = null;
     }
+    this.render();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  },
 
-    if (targetTab === 'larp' && window.LarpModule) {
-      if (targetScriptId) {
-        if (LarpModule.state.currentView !== 'detail' || LarpModule.state.selectedScriptId !== targetScriptId) {
-          LarpModule.state.currentView = 'detail';
-          LarpModule.state.selectedScriptId = targetScriptId;
-          needsRender = true;
-        }
-      } else {
-        if (LarpModule.state.currentView !== 'list') {
-          LarpModule.state.currentView = 'list';
-          needsRender = true;
-        }
-      }
-    }
-
-    if (targetTab === 'pokelids' && window.PokelidsModule) {
-      if (targetLidId) {
-        if (PokelidsModule.state.currentView !== 'detail' || PokelidsModule.state.selectedLidId !== targetLidId) {
-          PokelidsModule.state.currentView = 'detail';
-          PokelidsModule.state.selectedLidId = targetLidId;
-          needsRender = true;
-        }
-      } else {
-        if (PokelidsModule.state.currentView === 'detail') {
-          PokelidsModule.state.currentView = PokelidsModule.state.activeSubTab || 'map';
-          needsRender = true;
-        }
-      }
-    }
-
-    if (targetTab === 'pokecenters' && window.PokecentersModule) {
-      if (targetCenterId) {
-        if (PokecentersModule.state.currentView !== 'detail' || PokecentersModule.state.selectedCenterId !== targetCenterId) {
-          PokecentersModule.state.currentView = 'detail';
-          PokecentersModule.state.selectedCenterId = targetCenterId;
-          needsRender = true;
-        }
-      } else {
-        if (PokecentersModule.state.currentView === 'detail') {
-          PokecentersModule.state.currentView = PokecentersModule.state.activeSubTab || 'map';
-          needsRender = true;
-        }
-      }
-    }
-
-    if (needsRender) {
-      this.render();
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-    }
+  goBackHome() {
+    this.switchTab('dashboard', true);
   },
 
   updateHeader() {
     const settings = StorageManager.get('settings', { userName: 'default' });
-    const userName = settings.userName || 'default';
-    
-    const titleEl = document.getElementById('app-header-title');
-    if (titleEl) {
-      titleEl.textContent = `${userName}'s App`;
+    const gUser = (window.AuthManager && AuthManager.isGoogleLoggedIn()) ? AuthManager.getUser() : null;
+    const rawName = settings.userName;
+    const displayName = (rawName && rawName !== 'default')
+      ? rawName
+      : (gUser ? (gUser.nickname || gUser.name || 'My') : 'My');
+
+    const isSubModule = !this.navTabs.includes(this.activeTab);
+    const currentModule = this.modules.find(m => m.id === this.activeTab);
+    const leftEl = document.getElementById('app-header-left');
+    if (leftEl) {
+      if (isSubModule && currentModule) {
+        leftEl.innerHTML = `
+          <button
+            onclick="App.goBackHome()"
+            class="tap-scale flex items-center gap-1 pr-2 py-1 -ml-1 rounded-xl text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
+            title="返回首頁"
+          >
+            <i data-lucide="chevron-left" class="w-5 h-5 text-indigo-600 dark:text-indigo-400"></i>
+            <span class="font-black text-base tracking-tight text-slate-900 dark:text-white truncate max-w-[180px]">${currentModule.name}</span>
+          </button>
+        `;
+      } else {
+        const brandText = displayName === 'My' ? 'MyApp' : `${displayName}'s App`;
+        leftEl.innerHTML = `
+          <div class="h-7 w-7 rounded-xl bg-gradient-to-tr from-indigo-700 to-indigo-500 flex items-center justify-center text-white shadow-md shadow-indigo-600/30 shrink-0">
+            <i data-lucide="app-window" class="w-4 h-4"></i>
+          </div>
+          <span id="app-header-title" class="font-black text-base tracking-tight text-slate-800 dark:text-slate-100 truncate">${brandText}</span>
+        `;
+      }
     }
 
     const dateEl = document.getElementById('app-header-date');
@@ -626,6 +769,15 @@ const App = {
     `;
   },
 
+  renderModuleLoadingView(mod) {
+    return `
+      <div class="pb-24 pt-20 flex flex-col items-center justify-center space-y-3 text-slate-400 fade-in">
+        <div class="w-11 h-11 rounded-full border-4 border-indigo-500/20 border-t-indigo-500 animate-spin"></div>
+        <p class="text-xs font-bold text-slate-500 dark:text-slate-400">正在載入「${mod.name}」...</p>
+      </div>
+    `;
+  },
+
   render() {
     const container = document.getElementById('module-content');
     const currentModule = this.modules.find(m => m.id === this.activeTab) || this.modules[0];
@@ -633,6 +785,26 @@ const App = {
     if (container) {
       if (window.AuthManager && !AuthManager.canAccessFeature(currentModule.id)) {
         container.innerHTML = this.renderAccessDeniedView(currentModule);
+      } else if (!this.isModuleLoaded(currentModule.id)) {
+        container.innerHTML = this.renderModuleLoadingView(currentModule);
+        const targetId = currentModule.id;
+        this.loadModule(targetId)
+          .then(() => {
+            if (this.activeTab === targetId) {
+              if (this._pendingRoute && this._pendingRoute.tab === targetId) {
+                const pr = this._pendingRoute;
+                this._pendingRoute = null;
+                this.applyRouteToLoadedModule(targetId, pr);
+              }
+              this.render();
+            }
+          })
+          .catch(() => {
+            if (this.activeTab === targetId) {
+              this.showToast(`無法載入「${currentModule.name}」，請檢查網路連線`, 'error');
+              this.switchTab('dashboard', false);
+            }
+          });
       } else {
         container.innerHTML = currentModule.render();
       }
@@ -647,6 +819,14 @@ const App = {
   },
 
   renderNav() {
+    const navBar = document.getElementById('app-bottom-nav');
+    const isSubModule = !this.navTabs.includes(this.activeTab);
+    if (navBar) {
+      navBar.classList.toggle('translate-y-full', isSubModule);
+      navBar.classList.toggle('opacity-0', isSubModule);
+      navBar.classList.toggle('pointer-events-none', isSubModule);
+    }
+
     const navContainer = document.getElementById('bottom-nav-items');
     if (!navContainer) return;
 
@@ -676,6 +856,133 @@ const App = {
         </button>
       `;
     }).join('');
+  },
+
+  // =========================================================================
+  // Global Multi-Photo Swipeable Full-Screen Lightbox
+  // =========================================================================
+  openLightbox(items, startIndex = 0) {
+    const rawList = Array.isArray(items) ? items : [items];
+    const normalized = rawList
+      .map(it => (typeof it === 'string' ? { url: it, caption: '' } : it))
+      .filter(it => it && it.url);
+    if (normalized.length === 0) return;
+
+    this.closeLightbox();
+    const idx = Math.max(0, Math.min(normalized.length - 1, Number(startIndex) || 0));
+
+    const overlay = document.createElement('div');
+    overlay.id = 'global-photo-lightbox';
+    overlay.className = 'fixed inset-0 z-[90] bg-black/95 backdrop-blur-md flex flex-col items-center justify-between p-4 select-none fade-in';
+
+    let touchStartX = 0;
+    let touchStartY = 0;
+    overlay.addEventListener('touchstart', (e) => {
+      if (e.touches && e.touches.length === 1) {
+        touchStartX = e.touches[0].clientX;
+        touchStartY = e.touches[0].clientY;
+      }
+    }, { passive: true });
+    overlay.addEventListener('touchend', (e) => {
+      if (!e.changedTouches || e.changedTouches.length !== 1) return;
+      const dx = e.changedTouches[0].clientX - touchStartX;
+      const dy = e.changedTouches[0].clientY - touchStartY;
+      if (Math.abs(dx) > 45 && Math.abs(dx) > Math.abs(dy)) {
+        this.stepLightbox(dx < 0 ? 1 : -1);
+      }
+    }, { passive: true });
+
+    const keyHandler = (e) => {
+      if (e.key === 'Escape') this.closeLightbox();
+      else if (e.key === 'ArrowRight') this.stepLightbox(1);
+      else if (e.key === 'ArrowLeft') this.stepLightbox(-1);
+    };
+    document.addEventListener('keydown', keyHandler);
+
+    this._lightboxState = { items: normalized, index: idx, keyHandler };
+    document.body.appendChild(overlay);
+    this._renderLightboxContent();
+  },
+
+  stepLightbox(delta) {
+    if (!this._lightboxState || this._lightboxState.items.length <= 1) return;
+    const len = this._lightboxState.items.length;
+    this._lightboxState.index = (this._lightboxState.index + delta + len) % len;
+    this._renderLightboxContent();
+  },
+
+  closeLightbox() {
+    const existing = document.getElementById('global-photo-lightbox');
+    if (existing) existing.remove();
+    if (this._lightboxState && this._lightboxState.keyHandler) {
+      document.removeEventListener('keydown', this._lightboxState.keyHandler);
+    }
+    this._lightboxState = null;
+  },
+
+  _renderLightboxContent() {
+    const overlay = document.getElementById('global-photo-lightbox');
+    if (!overlay || !this._lightboxState) return;
+    const { items, index } = this._lightboxState;
+    const cur = items[index];
+    const hasMulti = items.length > 1;
+    const safeCap = String(cur.caption || '').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const safeUrl = String(cur.url || '').replace(/"/g, '&quot;');
+
+    overlay.innerHTML = `
+      <div class="w-full max-w-md flex items-center justify-between pt-2">
+        <span class="px-3 py-1 rounded-full bg-white/15 text-white text-xs font-extrabold">
+          ${hasMulti ? `${index + 1} / ${items.length}` : '實拍預覽'}
+        </span>
+        <button onclick="App.closeLightbox()" class="tap-scale w-10 h-10 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center text-base font-bold">
+          ✕
+        </button>
+      </div>
+
+      <div class="relative flex-1 w-full max-w-lg flex items-center justify-center my-3" onclick="if(event.target===this) App.closeLightbox()">
+        ${hasMulti ? `
+          <button onclick="event.stopPropagation(); App.stepLightbox(-1)" class="tap-scale absolute left-1 z-10 w-10 h-10 rounded-full bg-black/55 hover:bg-black/75 border border-white/20 text-white text-xl font-black flex items-center justify-center">
+            ‹
+          </button>
+        ` : ''}
+
+        <img src="${safeUrl}" alt="${safeCap}" class="max-w-full max-h-[72vh] rounded-2xl shadow-2xl object-contain" />
+
+        ${hasMulti ? `
+          <button onclick="event.stopPropagation(); App.stepLightbox(1)" class="tap-scale absolute right-1 z-10 w-10 h-10 rounded-full bg-black/55 hover:bg-black/75 border border-white/20 text-white text-xl font-black flex items-center justify-center">
+            ›
+          </button>
+        ` : ''}
+      </div>
+
+      <div class="w-full max-w-md flex flex-col items-center space-y-2 pb-3">
+        ${safeCap ? `<p class="text-white/95 text-xs font-bold text-center px-3 leading-relaxed">${safeCap}</p>` : ''}
+        ${hasMulti && items.length <= 12 ? `
+          <div class="flex items-center justify-center gap-1.5">
+            ${items.map((_, i) => `
+              <button onclick="App._lightboxState.index=${i}; App._renderLightboxContent()" class="h-1.5 rounded-full transition-all ${i === index ? 'w-5 bg-white' : 'w-1.5 bg-white/35'}"></button>
+            `).join('')}
+          </div>
+        ` : ''}
+        ${hasMulti ? `<p class="text-[10px] text-white/45">左右滑動切換照片</p>` : ''}
+        ${cur.actionLabel && typeof cur.onAction === 'function' ? `
+          <button id="global-lightbox-action-btn" class="tap-scale mt-1 px-4 py-2 rounded-full bg-white/15 hover:bg-white/25 text-white text-xs font-bold">
+            ${String(cur.actionLabel).replace(/</g, '&lt;')}
+          </button>
+        ` : ''}
+      </div>
+    `;
+
+    if (cur.actionLabel && typeof cur.onAction === 'function') {
+      const btn = document.getElementById('global-lightbox-action-btn');
+      if (btn) {
+        btn.onclick = () => {
+          const fn = cur.onAction;
+          this.closeLightbox();
+          fn();
+        };
+      }
+    }
   },
 
   updateBadges() {

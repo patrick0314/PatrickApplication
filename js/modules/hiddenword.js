@@ -393,6 +393,26 @@ const HiddenWordModule = {
     this.connectToRoom(code, false);
   },
 
+  autoJoinRoom(code) {
+    const clean = String(code || '').replace(/\D/g, '').slice(0, 6);
+    if (!clean || clean.length < 4 || this.state.roomId === clean) return;
+    this.state.joinInput = clean;
+    const go = () => {
+      this.syncPlayerIdentity();
+      this.connectToRoom(clean, false);
+    };
+    if (this.state.dataLoaded) {
+      go();
+    } else {
+      const iv = setInterval(() => {
+        if (this.state.dataLoaded) {
+          clearInterval(iv);
+          go();
+        }
+      }, 150);
+    }
+  },
+
   connectToRoom(roomId, isHost) {
     this.disconnectRoom(false);
     if (typeof mqtt === 'undefined') {
@@ -431,6 +451,7 @@ const HiddenWordModule = {
       client.on('connect', () => {
         this.state.connected = true;
         this.state.connecting = false;
+        if (window.MpRoomHelper) MpRoomHelper.setConnectionState('hiddenword', 'connected');
         client.subscribe(`${baseTopic}/#`, { qos: 0 });
         this.publish('presence', {
           type: 'join',
@@ -474,12 +495,35 @@ const HiddenWordModule = {
         } catch (e) {}
       });
 
+      client.on('reconnect', () => {
+        if (window.MpRoomHelper) MpRoomHelper.setConnectionState('hiddenword', 'reconnecting');
+      });
+
+      client.on('close', () => {
+        this.state.connected = false;
+        if (window.MpRoomHelper) MpRoomHelper.setConnectionState('hiddenword', this.state.roomId ? 'reconnecting' : 'offline');
+      });
+
       client.on('error', () => {
+        if (window.MpRoomHelper) MpRoomHelper.setConnectionState('hiddenword', 'reconnecting');
         if (!this.state.connected && this.state.brokerIndex < this.BROKERS.length - 1) {
           this.state.brokerIndex++;
           this.connectToRoom(roomId, isHost);
         }
       });
+
+      if (window.MpRoomHelper) {
+        MpRoomHelper.registerAutoReconnect('hiddenword', () => {
+          if (this.state.roomId && (!this.state.connected || !this.state.client || !this.state.client.connected)) {
+            MpRoomHelper.setConnectionState('hiddenword', 'reconnecting');
+            if (this.state.client && typeof this.state.client.reconnect === 'function') {
+              this.state.client.reconnect();
+            } else {
+              this.connectToRoom(this.state.roomId, this.state.isHost);
+            }
+          }
+        });
+      }
     } catch (e) {
       this.state.connecting = false;
       App.showToast('連線失敗，請稍後重試', 'error');
@@ -1310,6 +1354,8 @@ const HiddenWordModule = {
             📋 複製房號
           </button>
         </div>
+
+        ${window.MpRoomHelper ? MpRoomHelper.renderRoomBar('hiddenword', this.state.roomId, '關鍵字猜謎') : ''}
 
         <!-- Players Roster -->
         <div class="p-4 rounded-3xl bg-white dark:bg-slate-800/90 border border-slate-200/80 dark:border-slate-700/80 shadow-sm space-y-3">

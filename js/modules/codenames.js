@@ -144,22 +144,46 @@ const CodenamesModule = {
       client.on('connect', () => {
         console.log('[Codenames] Connected to broker successfully!');
         this.state.connected = true;
+        if (window.MpRoomHelper) MpRoomHelper.setConnectionState('codenames', 'connected');
         this.startPingInterval();
         if (callback) callback();
         this.updateRoomUI();
       });
 
+      client.on('reconnect', () => {
+        if (window.MpRoomHelper) MpRoomHelper.setConnectionState('codenames', 'reconnecting');
+      });
+
       client.on('error', (err) => {
         console.error('[Codenames] Connection error:', err);
         this.state.connected = false;
+        if (window.MpRoomHelper) MpRoomHelper.setConnectionState('codenames', 'reconnecting');
         this.state.brokerIndex = (this.state.brokerIndex + 1) % this.brokers.length;
         this.updateRoomUI();
       });
 
       client.on('close', () => {
         this.state.connected = false;
+        if (window.MpRoomHelper) MpRoomHelper.setConnectionState('codenames', this.state.roomId ? 'reconnecting' : 'offline');
         this.updateRoomUI();
       });
+
+      if (window.MpRoomHelper) {
+        MpRoomHelper.registerAutoReconnect('codenames', () => {
+          if (this.state.roomId && (!this.state.connected || !this.state.client || !this.state.client.connected)) {
+            MpRoomHelper.setConnectionState('codenames', 'reconnecting');
+            if (this.state.client && typeof this.state.client.reconnect === 'function') {
+              this.state.client.reconnect();
+            } else {
+              this.connectBroker(() => {
+                if (this.state.client && this.state.roomId) {
+                  this.state.client.subscribe(this.getRoomTopic(this.state.roomId));
+                }
+              });
+            }
+          }
+        });
+      }
 
       client.on('message', (topic, payload) => {
         this.handleIncomingMessage(topic, payload);
@@ -382,6 +406,12 @@ const CodenamesModule = {
   },
 
   // Create Room
+  autoJoinRoom(code) {
+    const clean = String(code || '').trim().toUpperCase();
+    if (!clean || this.state.roomId === clean) return;
+    this.joinRoom(clean);
+  },
+
   createRoom() {
     const settings = StorageManager.get('settings', { userName: 'default' });
     this.state.myPlayerName = settings.userName || 'default';
@@ -1308,6 +1338,8 @@ const CodenamesModule = {
             </span>
           </div>
         </div>
+
+        ${window.MpRoomHelper ? MpRoomHelper.renderRoomBar('codenames', this.state.roomId, '機密代號') : ''}
 
         <!-- My Current Team & Role Selector -->
         <div class="rounded-3xl bg-white dark:bg-slate-800/90 p-4 border border-slate-100 dark:border-slate-800 shadow-sm space-y-3">

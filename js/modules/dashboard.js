@@ -132,6 +132,15 @@ const DashboardModule = {
     }
   ],
 
+  // Active category filter pill state
+  activeCategory: '全部',
+
+  setCategory(cat) {
+    this.activeCategory = cat;
+    if ('vibrate' in navigator) navigator.vibrate(8);
+    App.render();
+  },
+
   // Long-press detection state
   _pressTimer: null,
   _isLongPressTriggered: false,
@@ -279,7 +288,7 @@ const DashboardModule = {
         onpointercancel="DashboardModule.handlePointerCancel()"
         onclick="DashboardModule.handleClick(event, '${feat.id}')"
         oncontextmenu="event.preventDefault(); return false;"
-        class="tap-scale group relative flex items-center justify-between p-4.5 rounded-3xl bg-white dark:bg-slate-800/90 border border-slate-100 dark:border-slate-800 shadow-sm hover:shadow-md transition-all cursor-pointer select-none"
+        class="tap-scale group relative flex items-center justify-between p-3.5 rounded-3xl bg-white dark:bg-slate-800/90 border border-slate-100 dark:border-slate-800 shadow-sm hover:shadow-md transition-all cursor-pointer select-none"
       >
         <div class="flex items-center space-x-3.5">
           ${feat.image ? `
@@ -319,8 +328,27 @@ const DashboardModule = {
     const hasNativePrompt = !!(window.App && App.pwa && App.pwa.deferredPrompt);
     const isInApp = !!(window.App && App.isInAppBrowser && App.isInAppBrowser());
 
+    // Build dynamic category pills based on the user's accessible features
+    const categoryOrder = ['多人連線', '生活紀錄', '遊戲攻略', '管理者權限'];
+    const presentCategories = categoryOrder.filter(cat => accessibleFeatures.some(f => f.category === cat));
+    const categories = ['全部', ...presentCategories];
+    if (!categories.includes(this.activeCategory)) {
+      this.activeCategory = '全部';
+    }
+    const filteredFeatures = this.activeCategory === '全部'
+      ? accessibleFeatures
+      : accessibleFeatures.filter(f => f.category === this.activeCategory);
+
+    const catEmoji = {
+      '全部': '✨',
+      '多人連線': '🎮',
+      '生活紀錄': '📍',
+      '遊戲攻略': '📖',
+      '管理者權限': '🛡️'
+    };
+
     return `
-      <div class="space-y-6 fade-in pb-16">
+      <div class="space-y-5 fade-in pb-20">
         ${showInstallBanner ? `
           <!-- Free iOS / Android PWA Install Banner (Auto-hides once installed) -->
           <div id="dashboard-pwa-banner" class="mt-2 p-3.5 rounded-3xl bg-gradient-to-r from-indigo-600 via-indigo-600 to-violet-600 text-white shadow-lg shadow-indigo-600/20 flex items-center justify-between gap-2.5">
@@ -351,54 +379,72 @@ const DashboardModule = {
           </div>
         ` : ''}
 
-        <!-- 1. 我的最愛 (Favorites Section) -->
-        <div class="pt-2 space-y-3">
-          <div class="flex items-center justify-between pb-1">
-            <div class="flex items-center space-x-2">
-              <i data-lucide="star" class="w-4 h-4 text-amber-500"></i>
-              <h2 class="text-sm font-bold tracking-tight text-slate-800 dark:text-slate-200">我的最愛</h2>
-            </div>
-            <span class="text-[10px] text-slate-400 dark:text-slate-500">
-              長按卡片取消最愛
-            </span>
-          </div>
-
-          ${favoriteFeatures.length === 0 ? `
-            <!-- Empty Favorites State -->
-            <div class="p-4.5 rounded-3xl border-2 border-dashed border-slate-200 dark:border-slate-800/80 bg-slate-50/60 dark:bg-slate-900/40 flex items-center space-x-3.5 text-left">
-              <div class="h-12 w-12 rounded-2xl bg-amber-100/70 dark:bg-amber-950/40 text-amber-500 flex items-center justify-center text-2xl shrink-0 shadow-sm">
-                ⭐
+        <!-- 1. 我的最愛 (Favorites Section — Compact 1-line hint when empty!) -->
+        ${favoriteFeatures.length > 0 ? `
+          <div class="pt-1 space-y-2.5">
+            <div class="flex items-center justify-between">
+              <div class="flex items-center space-x-2">
+                <i data-lucide="star" class="w-4 h-4 text-amber-500"></i>
+                <h2 class="text-sm font-bold tracking-tight text-slate-800 dark:text-slate-200">我的最愛</h2>
               </div>
-              <div class="flex-1">
-                <p class="text-xs font-bold text-slate-700 dark:text-slate-300">尚未加入我的最愛</p>
-                <p class="text-[11px] text-slate-400 dark:text-slate-500 mt-0.5 leading-relaxed">
-                  長按下方「功能列表」卡片即可新增，長按最愛卡片即可取消。
-                </p>
-              </div>
+              <span class="text-[10px] text-slate-400 dark:text-slate-500">
+                長按卡片取消最愛
+              </span>
             </div>
-          ` : `
-            <!-- Favorites Cards Container (Exactly aligned with Feature List) -->
-            <div class="space-y-3">
+            <div class="space-y-2.5">
               ${favoriteFeatures.map(feat => this.renderFeatureCard(feat, 'favorite')).join('')}
             </div>
-          `}
-        </div>
+          </div>
+        ` : `
+          <div class="pt-1 flex items-center justify-between px-3.5 py-2 rounded-2xl bg-slate-100/70 dark:bg-slate-800/50 border border-slate-200/60 dark:border-slate-800 text-[11px] text-slate-500 dark:text-slate-400">
+            <span class="flex items-center gap-1.5 font-semibold">
+              <span>⭐</span>
+              <span>長按任意功能卡片，即可釘選至「我的最愛」</span>
+            </span>
+          </div>
+        `}
 
-        <!-- 2. 功能列表 (Feature List Section) -->
-        <div class="space-y-3 pt-1">
-          <div class="flex items-center justify-between pb-1">
+        <!-- 2. 功能列表 (Category Filter Pills + Feature Cards) -->
+        <div class="space-y-3">
+          <div class="flex items-center justify-between">
             <div class="flex items-center space-x-2">
               <i data-lucide="layout-grid" class="w-4 h-4 text-indigo-600 dark:text-indigo-400"></i>
               <h2 class="text-sm font-bold tracking-tight text-slate-800 dark:text-slate-200">功能列表</h2>
             </div>
             <span class="text-[10px] text-slate-400 dark:text-slate-500">
-              長按卡片加入我的最愛
+              共 ${filteredFeatures.length} 項
             </span>
           </div>
 
+          <!-- Category Filter Pills (Horizontal scrollable) -->
+          ${categories.length > 2 ? `
+            <div class="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5 -mx-1 px-1">
+              ${categories.map(cat => {
+                const count = cat === '全部'
+                  ? accessibleFeatures.length
+                  : accessibleFeatures.filter(f => f.category === cat).length;
+                const active = this.activeCategory === cat;
+                return `
+                  <button
+                    onclick="DashboardModule.setCategory('${cat}')"
+                    class="tap-scale shrink-0 inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-extrabold transition border ${
+                      active
+                        ? 'bg-indigo-600 text-white border-indigo-600 shadow-md shadow-indigo-600/25'
+                        : 'bg-white dark:bg-slate-800/90 text-slate-600 dark:text-slate-300 border-slate-200/80 dark:border-slate-700/80 hover:border-indigo-300 dark:hover:border-indigo-600'
+                    }"
+                  >
+                    <span>${catEmoji[cat] || '📁'}</span>
+                    <span>${cat}</span>
+                    <span class="text-[10px] px-1.5 py-0.5 rounded-full ${active ? 'bg-white/20 text-white' : 'bg-slate-100 dark:bg-slate-700 text-slate-500 dark:text-slate-300'}">${count}</span>
+                  </button>
+                `;
+              }).join('')}
+            </div>
+          ` : ''}
+
           <!-- Feature Cards Container -->
-          <div id="feature-list" class="space-y-3">
-            ${accessibleFeatures.map(feat => this.renderFeatureCard(feat, 'list')).join('')}
+          <div id="feature-list" class="space-y-2.5">
+            ${filteredFeatures.map(feat => this.renderFeatureCard(feat, 'list')).join('')}
           </div>
         </div>
       </div>
