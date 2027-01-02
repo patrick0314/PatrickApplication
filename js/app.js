@@ -3,7 +3,7 @@
  * Modular Registry, Navigation, Theme, and Notification Management
  */
 const App = {
-  APP_VERSION: 'v85',
+  APP_VERSION: 'v86',
   activeTab: 'dashboard',
   _loadedAssets: {},
   _loadedModules: {},

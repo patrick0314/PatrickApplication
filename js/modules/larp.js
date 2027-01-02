@@ -390,6 +390,8 @@ const LarpModule = {
   async syncWithCloud(isManual = false) {
     if (this.state.syncStatus === 'syncing') return;
     const beforeSig = window.App ? App.computeSyncSignature(this.state.scripts) : '';
+    const hadEmptyScripts = this.state.scripts.length === 0;
+    const hadTargetBefore = this.state.currentView !== 'detail' || this.state.scripts.some(s => s.id === this.state.selectedScriptId);
     this.state.syncStatus = 'syncing';
     this.updateSyncBadgeDOM();
 
@@ -439,8 +441,9 @@ const LarpModule = {
       this.updateSyncBadgeDOM();
 
       if (hasChanges && window.App && App.activeTab === 'larp') {
+        const mustRenderNow = isManual || hadEmptyScripts || !hadTargetBefore;
         const isEditing = this.state.currentView === 'create' || this.state.currentView === 'edit' || this.state.showAddReviewModal;
-        const isBusyReading = !isManual && (isEditing || this.state.currentView === 'detail' || App.isUserBusyInteracting());
+        const isBusyReading = !mustRenderNow && (isEditing || this.state.currentView === 'detail' || App.isUserBusyInteracting());
         if (isBusyReading) {
           App.showCloudUpdatePill('劇本殺有最新雲端更新，點此刷新', () => {
             App.renderSilent(() => this.renderView());
@@ -3028,8 +3031,9 @@ const LarpModule = {
     if (!script) return;
 
     // Generate absolute direct URL to this script detail
+    // Includes ?openExternalBrowser=1 so LINE automatically opens it in Safari/Chrome instead of LINE's WebView!
     const baseUrl = window.location.href.split('#')[0].split('?')[0];
-    const shareUrl = `${baseUrl}#larp/${encodeURIComponent(script.id)}`;
+    const shareUrl = `${baseUrl}?openExternalBrowser=1#larp/${encodeURIComponent(script.id)}`;
 
     this.copyToClipboard(shareUrl).then((success) => {
       if (success) {

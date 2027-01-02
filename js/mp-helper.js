@@ -90,7 +90,7 @@ const MpRoomHelper = {
   getJoinUrl(gameId, roomCode) {
     const cleanCode = String(roomCode || '').trim().toUpperCase();
     const base = `${window.location.origin}${window.location.pathname}`;
-    return `${base}#${encodeURIComponent(gameId)}?room=${encodeURIComponent(cleanCode)}`;
+    return `${base}?openExternalBrowser=1#${encodeURIComponent(gameId)}?room=${encodeURIComponent(cleanCode)}`;
   },
 
   copyJoinLink(gameId, roomCode, gameName = '') {

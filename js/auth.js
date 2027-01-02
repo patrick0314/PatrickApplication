@@ -278,14 +278,36 @@ const AuthManager = {
     }
   },
 
+  isInAppBrowser() {
+    const ua = navigator.userAgent || '';
+    return /Line\/|FBAN|FBAV|Instagram|MicroMessenger/i.test(ua);
+  },
+
+  copyCurrentUrlForBrowser() {
+    const url = window.location.href;
+    const done = () => {
+      if (window.App) App.showToast('📋 已複製網址，請貼到 Safari / Chrome 開啟！', 'success');
+    };
+    if (navigator.clipboard && window.isSecureContext) {
+      navigator.clipboard.writeText(url).then(done).catch(() => {
+        window.prompt('請複製網址並用 Safari / Chrome 開啟：', url);
+      });
+    } else {
+      window.prompt('請複製網址並用 Safari / Chrome 開啟：', url);
+    }
+  },
+
   showLoginGate() {
     if (document.getElementById('global-login-gate')) return;
 
+    const isInApp = this.isInAppBrowser();
+    const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent || '');
+
     const gate = document.createElement('div');
     gate.id = 'global-login-gate';
-    gate.className = 'fixed inset-0 z-[80] flex items-center justify-center p-5 bg-slate-50 dark:bg-[#0b0f19] fade-in';
+    gate.className = 'fixed inset-0 z-[80] flex items-center justify-center p-5 bg-slate-50 dark:bg-[#0b0f19] fade-in overflow-y-auto';
     gate.innerHTML = `
-      <div class="w-full max-w-sm rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 shadow-2xl p-7 text-center space-y-6">
+      <div class="w-full max-w-sm rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 shadow-2xl p-7 text-center space-y-5">
         <!-- App Brand Emblem -->
         <div class="flex flex-col items-center space-y-3">
           <div class="w-16 h-16 rounded-3xl bg-gradient-to-tr from-indigo-700 via-indigo-600 to-violet-500 flex items-center justify-center text-white shadow-xl shadow-indigo-600/30">
@@ -314,6 +336,25 @@ const AuthManager = {
             <div>多人桌遊房</div>
           </div>
         </div>
+
+        ${isInApp ? `
+          <!-- LINE / Social In-App Browser Warning (Prevents blank white screen on Google OAuth!) -->
+          <div class="p-3.5 rounded-2xl bg-amber-50 dark:bg-amber-950/50 border border-amber-300/80 dark:border-amber-700/70 text-left space-y-2">
+            <div class="text-xs font-black text-amber-800 dark:text-amber-300 flex items-center gap-1.5">
+              <span>⚠️</span>
+              <span>偵測到 LINE / 社群內建瀏覽器</span>
+            </div>
+            <p class="text-[11px] text-amber-800/90 dark:text-amber-200/90 leading-relaxed">
+              內建瀏覽器進行 Google 登入容易出現空白畫面。請點右上角或右下角選單，選擇 <strong>「以預設瀏覽器開啟（${isIOS ? 'Safari' : 'Chrome'}）」</strong> 再登入！
+            </p>
+            <button
+              onclick="AuthManager.copyCurrentUrlForBrowser()"
+              class="tap-scale w-full py-2 px-3 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 text-[11px] font-black shadow-sm"
+            >
+              📋 複製網址改用 ${isIOS ? 'Safari' : 'Chrome'} 開啟
+            </button>
+          </div>
+        ` : ''}
 
         <!-- Official Google Sign-In Button -->
         <div class="pt-1 space-y-3">
@@ -366,7 +407,7 @@ const AuthManager = {
     this.hideLoginGate();
     this.closeAuthModal();
     App.showToast(`✅ 歡迎 ${googleUser.nickname}！登入成功`, 'success');
-    this.notifyAuthChanged();
+    this.notifyAuthChanged(true);
     this.fetchWhitelist(false);
 
     // Register / sync with Google Drive users_db.json
@@ -560,10 +601,13 @@ const AuthManager = {
     this.showLoginGate();
   },
 
-  notifyAuthChanged() {
+  notifyAuthChanged(forceRender = false) {
     if (window.App) {
       App.updateHeader();
+      const needsLoad = typeof App.isModuleLoaded === 'function' && !App.isModuleLoaded(App.activeTab);
       if (
+        forceRender ||
+        needsLoad ||
         App.activeTab === 'dashboard' ||
         App.activeTab === 'settings' ||
         App.activeTab === 'whitelist' ||

@@ -254,6 +254,7 @@ const PokelidsModule = {
       }
 
       const beforeSig = window.App ? App.computeSyncSignature(this.state.records) : '';
+      const hadEmptyRecords = this.state.records.length === 0;
       const remoteRecords = remoteRows.map(r => this.mapRowToRecord(r));
       const afterSig = window.App ? App.computeSyncSignature(remoteRecords) : '';
       const hasChanges = !beforeSig || (afterSig !== beforeSig);
@@ -271,7 +272,7 @@ const PokelidsModule = {
           if (this.state.currentView === 'map') {
             this.refreshMapMarkers(false);
             this.renderMapPreviewDOM();
-          } else if (!isManual && (this.state.currentView === 'detail' || App.isUserBusyInteracting())) {
+          } else if (!isManual && !hadEmptyRecords && (this.state.currentView === 'detail' || App.isUserBusyInteracting())) {
             App.showCloudUpdatePill('井蓋打卡紀錄有新更新，點此刷新', () => {
               App.renderSilent(() => this.renderView());
             });
