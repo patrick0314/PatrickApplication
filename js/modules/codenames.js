@@ -96,11 +96,13 @@ const CodenamesModule = {
   ],
 
   init() {
-    if (!this.state.myPlayerId) {
-      let pid = sessionStorage.getItem('codenames_player_id');
+    if (window.MpRoomHelper && typeof MpRoomHelper.getStablePlayerId === 'function') {
+      this.state.myPlayerId = MpRoomHelper.getStablePlayerId('cn');
+    } else if (!this.state.myPlayerId) {
+      let pid = localStorage.getItem('codenames_player_id') || sessionStorage.getItem('codenames_player_id');
       if (!pid) {
         pid = 'cn_' + Math.random().toString(36).substring(2, 9);
-        sessionStorage.setItem('codenames_player_id', pid);
+        localStorage.setItem('codenames_player_id', pid);
       }
       this.state.myPlayerId = pid;
     }
@@ -228,15 +230,22 @@ const CodenamesModule = {
       switch (data.type) {
         case 'PLAYER_JOIN':
           if (data.player.id === this.state.myPlayerId) return;
-          if (!this.state.players.some(p => p.id === data.player.id)) {
+          const existingCn = this.state.players.find(p => p.id === data.player.id);
+          if (!existingCn) {
             this.state.players.push(data.player);
             App.showToast(`${data.player.name} 加入了房間 👋`, 'info');
+          } else {
+            existingCn.name = data.player.name || existingCn.name;
+            if (this.state.currentView === 'game') {
+              App.showToast(`${existingCn.name} 已重新連線回到遊戲 🔄`, 'info');
+            }
           }
           if (this.state.isHost) {
             this.broadcast({
               type: 'SYNC_STATE',
               players: this.state.players,
               hostId: this.state.myPlayerId,
+              currentView: this.state.currentView,
               gamePhase: this.state.gamePhase,
               gameData: this.state.gameData
             });
@@ -441,6 +450,7 @@ const CodenamesModule = {
       this.state.client.subscribe(topic, { qos: 0 }, (err) => {
         if (!err) {
           this.state.currentView = 'room';
+          if (window.MpRoomHelper) MpRoomHelper.saveActiveRoom('codenames', this.state.roomId, true);
           this.renderView();
           App.showToast(`房間 #${code} 建立成功！`, 'success');
         } else {
@@ -471,6 +481,7 @@ const CodenamesModule = {
       this.state.client.subscribe(topic, { qos: 0 }, (err) => {
         if (!err) {
           this.state.currentView = 'room';
+          if (window.MpRoomHelper) MpRoomHelper.saveActiveRoom('codenames', this.state.roomId, false);
           this.renderView();
 
           this.broadcast({
@@ -514,6 +525,7 @@ const CodenamesModule = {
       this.state.roomId = '';
       this.state.players = [];
       this.state.isHost = false;
+      if (window.MpRoomHelper) MpRoomHelper.clearActiveRoom('codenames');
       if (!skipConfirm) {
         this.renderView();
         App.showToast('已退出特務頻道', 'info');
@@ -1198,6 +1210,8 @@ const CodenamesModule = {
 
     return `
       <div class="space-y-5 fade-in pb-16 pt-1">
+        ${window.MpRoomHelper ? MpRoomHelper.renderRejoinBanner('codenames', "CodenamesModule.joinRoom('__CODE__')") : ''}
+
         <!-- Codenames Hero Banner -->
         <div class="relative overflow-hidden rounded-3xl bg-gradient-to-br from-slate-950 via-slate-900 to-indigo-950 p-6 text-white shadow-xl shadow-slate-950/40 border border-slate-800/60">
           <div class="relative z-10">

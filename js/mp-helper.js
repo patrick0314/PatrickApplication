@@ -87,6 +87,87 @@ const MpRoomHelper = {
     delete this._reconnectHandlers[gameId];
   },
 
+  // Deterministic persistent player ID (anchored to Google ID when signed in so mid-game rejoin always matches!)
+  getStablePlayerId(prefix = 'mp') {
+    if (window.AuthManager && AuthManager.isGoogleLoggedIn()) {
+      const u = AuthManager.getUser();
+      if (u && u.googleId) {
+        return `${prefix}_g_${String(u.googleId)}`;
+      }
+    }
+    const key = `mp_pid_${prefix}`;
+    let pid = window.StorageManager ? StorageManager.get(key, '') : '';
+    if (!pid) {
+      pid = `${prefix}_${Math.random().toString(36).substring(2, 10)}`;
+      if (window.StorageManager) StorageManager.set(key, pid);
+    }
+    return pid;
+  },
+
+  saveActiveRoom(gameId, roomId, isHost = false) {
+    if (!gameId || !roomId || !window.StorageManager) return;
+    StorageManager.set(`mp_active_room_${gameId}`, {
+      roomId: String(roomId).trim().toUpperCase(),
+      isHost: !!isHost,
+      savedAt: Date.now()
+    });
+  },
+
+  clearActiveRoom(gameId) {
+    if (!gameId || !window.StorageManager) return;
+    StorageManager.remove(`mp_active_room_${gameId}`);
+  },
+
+  getActiveRoom(gameId) {
+    if (!gameId || !window.StorageManager) return null;
+    const saved = StorageManager.get(`mp_active_room_${gameId}`, null);
+    if (!saved || !saved.roomId) return null;
+    // Expire remembered room after 2 hours
+    if (Date.now() - (saved.savedAt || 0) > 2 * 60 * 60 * 1000) {
+      this.clearActiveRoom(gameId);
+      return null;
+    }
+    return saved;
+  },
+
+  dismissRejoinBanner(gameId) {
+    this.clearActiveRoom(gameId);
+    const el = document.getElementById(`mp-rejoin-banner-${gameId}`);
+    if (el) el.remove();
+  },
+
+  renderRejoinBanner(gameId, rejoinActionJs) {
+    const saved = this.getActiveRoom(gameId);
+    if (!saved || !saved.roomId) return '';
+    const safeCode = String(saved.roomId).replace(/</g, '&lt;').replace(/'/g, '');
+    return `
+      <div id="mp-rejoin-banner-${gameId}" class="p-3.5 rounded-3xl bg-gradient-to-r from-emerald-600 to-teal-600 text-white shadow-lg shadow-emerald-600/25 flex items-center justify-between gap-2.5 fade-in">
+        <div class="min-w-0">
+          <div class="text-xs font-black flex items-center gap-1.5">
+            <span>🔄</span>
+            <span class="truncate">偵測到進行中的房間 #${safeCode}</span>
+          </div>
+          <p class="text-[10px] text-emerald-100 mt-0.5 truncate">先前中途離開，點此可立即回歸原座位繼續遊戲</p>
+        </div>
+        <div class="flex items-center gap-1.5 shrink-0">
+          <button
+            onclick="${rejoinActionJs.replace(/__CODE__/g, safeCode)}"
+            class="tap-scale px-3 py-1.5 rounded-xl bg-white text-emerald-700 text-[11px] font-black shadow-sm"
+          >
+            回到房間
+          </button>
+          <button
+            onclick="MpRoomHelper.dismissRejoinBanner('${gameId}')"
+            class="tap-scale w-7 h-7 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs flex items-center justify-center"
+            title="忽略"
+          >
+            ✕
+          </button>
+        </div>
+      </div>
+    `;
+  },
+
   getJoinUrl(gameId, roomCode) {
     const cleanCode = String(roomCode || '').trim().toUpperCase();
     const base = `${window.location.origin}${window.location.pathname}`;

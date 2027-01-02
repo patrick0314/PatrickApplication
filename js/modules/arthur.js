@@ -142,11 +142,13 @@ const ArthurModule = {
   },
 
   init() {
-    if (!this.state.myPlayerId) {
-      let pid = sessionStorage.getItem('arthur_player_id');
+    if (window.MpRoomHelper && typeof MpRoomHelper.getStablePlayerId === 'function') {
+      this.state.myPlayerId = MpRoomHelper.getStablePlayerId('art');
+    } else if (!this.state.myPlayerId) {
+      let pid = localStorage.getItem('arthur_player_id') || sessionStorage.getItem('arthur_player_id');
       if (!pid) {
         pid = 'art_' + Math.random().toString(36).substring(2, 9);
-        sessionStorage.setItem('arthur_player_id', pid);
+        localStorage.setItem('arthur_player_id', pid);
       }
       this.state.myPlayerId = pid;
     }
@@ -283,15 +285,63 @@ const ArthurModule = {
       return;
     }
 
-    // Member joins room
+    // Member joins or rejoins room
     if (data.type === 'PLAYER_JOIN') {
       if (this.state.isHost) {
         const exists = this.state.players.find(p => p.id === data.player.id);
         if (!exists) {
           this.state.players.push(data.player);
-          this.broadcastRoomSync();
           App.showToast(`${data.player.name} 加入了房間`, 'info');
+        } else {
+          exists.name = data.player.name || exists.name;
+          if (this.state.currentView === 'game') {
+            App.showToast(`${exists.name} 已重新連線回到遊戲 🔄`, 'info');
+          }
         }
+        this.broadcastRoomSync();
+        if (this.state.currentView === 'game' && this.state.gameData) {
+          this.broadcast({
+            type: 'GAME_REJOIN',
+            targetPlayerId: data.player.id,
+            players: this.state.players,
+            gameData: this.state.gameData,
+            gamePhase: this.state.gameData.phase || this.state.gamePhase
+          });
+        }
+      }
+      return;
+    }
+
+    if (data.type === 'REQUEST_SYNC') {
+      if (this.state.isHost) {
+        this.broadcastRoomSync();
+        if (this.state.currentView === 'game' && this.state.gameData) {
+          this.broadcast({
+            type: 'GAME_REJOIN',
+            targetPlayerId: data.senderId,
+            players: this.state.players,
+            gameData: this.state.gameData,
+            gamePhase: this.state.gameData.phase || this.state.gamePhase
+          });
+        }
+      }
+      return;
+    }
+
+    if (data.type === 'GAME_REJOIN') {
+      if (data.targetPlayerId && data.targetPlayerId !== this.state.myPlayerId) return;
+      if (Array.isArray(data.players)) this.state.players = data.players;
+      if (data.gameData) {
+        this.state.gameData = data.gameData;
+        this.state.gamePhase = data.gamePhase || data.gameData.phase || 'night';
+        this.state.currentView = 'game';
+        const myCard = data.gameData.playerRoles && data.gameData.playerRoles[this.state.myPlayerId];
+        if (myCard) {
+          this.state.myRole = myCard.role;
+          this.state.myTeam = myCard.team;
+        }
+        this.renderView();
+        App.showToast('🔄 已自動回到進行中的亞瑟傳奇！', 'success');
       }
       return;
     }
@@ -571,6 +621,7 @@ const ArthurModule = {
     this.connectMqtt(roomId, (ok) => {
       if (ok) {
         this.state.currentView = 'room';
+        if (window.MpRoomHelper) MpRoomHelper.saveActiveRoom('arthur', roomId, true);
         this.renderView();
         App.showToast(`已建立亞瑟傳奇房間 #${roomId}`, 'success');
       } else {
@@ -595,6 +646,7 @@ const ArthurModule = {
     this.connectMqtt(code, (ok) => {
       if (ok) {
         this.state.currentView = 'room';
+        if (window.MpRoomHelper) MpRoomHelper.saveActiveRoom('arthur', code, false);
         this.broadcast({
           type: 'PLAYER_JOIN',
           player: {
@@ -628,6 +680,7 @@ const ArthurModule = {
       this.state.roomId = '';
       this.state.gameData = null;
       this.state.players = [];
+      if (window.MpRoomHelper) MpRoomHelper.clearActiveRoom('arthur');
       if (!skipConfirm) {
         this.renderView();
       }
@@ -1363,6 +1416,8 @@ const ArthurModule = {
 
     return `
       <div class="space-y-5 fade-in pb-16 pt-1">
+        ${window.MpRoomHelper ? MpRoomHelper.renderRejoinBanner('arthur', "ArthurModule.joinRoom('__CODE__')") : ''}
+
         <!-- Arthur Hero Banner -->
         <div class="relative overflow-hidden rounded-3xl bg-gradient-to-br from-amber-950 via-slate-900 to-indigo-950 p-6 text-white shadow-xl shadow-amber-950/40 border border-amber-800/40">
           <div class="relative z-10">

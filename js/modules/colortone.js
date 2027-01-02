@@ -970,7 +970,10 @@ const ColorToneModule = {
       client.on('connect', () => {
         this.state.connected = true;
         this.state.connecting = false;
-        if (window.MpRoomHelper) MpRoomHelper.setConnectionState('colortone', 'connected');
+        if (window.MpRoomHelper) {
+          MpRoomHelper.setConnectionState('colortone', 'connected');
+          MpRoomHelper.saveActiveRoom('colortone', roomId, isHost);
+        }
         client.subscribe(`${baseTopic}/#`, { qos: 0 });
         this.publish('presence', {
           type: 'join',
@@ -1080,6 +1083,7 @@ const ColorToneModule = {
     this.state.isHost = false;
     this.state.players = [];
     this.state.roundSubmissions = {};
+    if (returnHome && window.MpRoomHelper) MpRoomHelper.clearActiveRoom('colortone');
     if (returnHome) {
       this.state.currentView = 'home';
       this.renderView();
@@ -1122,11 +1126,51 @@ const ColorToneModule = {
           totalScore: 0,
           lastSeen: Date.now()
         });
-        if (this.state.isHost && this.state.currentView === 'mp_room') {
-          this.broadcastRoomConfig();
-        }
-        this.renderView();
       }
+      if (this.state.isHost && msg.type === 'join' && p.id !== this.state.myPlayerId) {
+        if (this.state.currentView === 'mp_room') {
+          this.broadcastRoomConfig();
+        } else if (this.state.currentView === 'mp_play' || this.state.currentView === 'mp_result') {
+          this.publish('rejoin_sync', {
+            targetId: p.id,
+            currentView: this.state.currentView,
+            theme: this.state.selectedTheme,
+            totalRounds: this.state.totalRounds,
+            roundSeconds: this.state.roundSeconds,
+            questionIds: (this.state.roundQuestions || []).map(q => q.id),
+            roundIndex: this.state.roundIndex,
+            phase: this.state.phase,
+            roundEndAt: this.state.roundEndAt || 0,
+            players: this.state.players,
+            roundSubmissions: this.state.roundSubmissions,
+            roundHistory: this.state.roundHistory
+          });
+        }
+      }
+      if (!existing) this.renderView();
+      return;
+    }
+
+    if (channel === 'rejoin_sync') {
+      if (msg.targetId && msg.targetId !== this.state.myPlayerId) return;
+      if (Array.isArray(msg.questionIds)) {
+        this.state.roundQuestions = msg.questionIds.map(id => this.state.questionsById[id]).filter(Boolean);
+      }
+      if (msg.theme) this.state.selectedTheme = msg.theme;
+      if (msg.totalRounds) this.state.totalRounds = msg.totalRounds;
+      if (msg.roundSeconds) this.state.roundSeconds = msg.roundSeconds;
+      if (Array.isArray(msg.players)) this.state.players = msg.players;
+      this.state.roundIndex = msg.roundIndex || 0;
+      this.state.phase = msg.phase || 'guessing';
+      this.state.roundSubmissions = msg.roundSubmissions || {};
+      this.state.roundHistory = msg.roundHistory || [];
+      this.state.hasLockedGuess = Boolean(this.state.roundSubmissions[this.state.myPlayerId]);
+      this.state.currentView = msg.currentView || 'mp_play';
+      if (this.state.currentView === 'mp_play' && this.state.phase === 'guessing' && msg.roundEndAt > Date.now()) {
+        this.startRoundCountdown(msg.roundEndAt);
+      }
+      App.showToast('🔄 已自動回到進行中的色感挑戰！', 'success');
+      this.renderView();
       return;
     }
 
@@ -1459,6 +1503,8 @@ const ColorToneModule = {
             </p>
           </div>
         </div>
+
+        ${window.MpRoomHelper ? MpRoomHelper.renderRejoinBanner('colortone', "ColorToneModule.autoJoinRoom('__CODE__')") : ''}
 
         <!-- Multiplayer Room Card -->
         <div class="p-4 rounded-3xl bg-gradient-to-br from-indigo-600 via-violet-600 to-fuchsia-600 text-white shadow-lg shadow-indigo-600/25 space-y-3">

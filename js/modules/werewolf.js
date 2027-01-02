@@ -37,7 +37,8 @@ const WerewolfModule = {
     },
     isCustomRoles: false,
     gamePhase: 'lobby', // 'lobby' | 'deal' | 'night' | 'day' | 'voting' | 'result'
-    gameData: null
+    gameData: null,
+    showOriginalRolePeek: false
   },
 
   _reactionTimer: null,
@@ -330,11 +331,13 @@ const WerewolfModule = {
   },
 
   init() {
-    if (!this.state.myPlayerId) {
-      let pid = sessionStorage.getItem('onuw_player_id');
+    if (window.MpRoomHelper && typeof MpRoomHelper.getStablePlayerId === 'function') {
+      this.state.myPlayerId = MpRoomHelper.getStablePlayerId('wolf');
+    } else if (!this.state.myPlayerId) {
+      let pid = localStorage.getItem('onuw_player_id') || sessionStorage.getItem('onuw_player_id');
       if (!pid) {
         pid = 'p_' + Math.random().toString(36).substring(2, 9);
-        sessionStorage.setItem('onuw_player_id', pid);
+        localStorage.setItem('onuw_player_id', pid);
       }
       this.state.myPlayerId = pid;
     }
@@ -488,6 +491,7 @@ const WerewolfModule = {
       this.state.client.subscribe(topic, { qos: 0 }, (err) => {
         if (!err) {
           this.state.currentView = 'room';
+          if (window.MpRoomHelper) MpRoomHelper.saveActiveRoom('werewolf', this.state.roomId, true);
           App.showToast(`房間 #${this.state.roomId} 建立成功！`, 'success');
           this.renderView();
           
@@ -526,6 +530,7 @@ const WerewolfModule = {
       this.state.client.subscribe(topic, { qos: 0 }, (err) => {
         if (!err) {
           this.state.currentView = 'room';
+          if (window.MpRoomHelper) MpRoomHelper.saveActiveRoom('werewolf', this.state.roomId, false);
           this.renderView();
 
           this.broadcast({
@@ -564,6 +569,7 @@ const WerewolfModule = {
       this.clearGameTimer();
       this.state.gamePhase = 'lobby';
       this.state.gameData = null;
+      this.state.showOriginalRolePeek = false;
       this.state.lastReactionTime = 0;
       this.state.currentView = 'lobby';
       this.state.roomId = '';
@@ -571,6 +577,7 @@ const WerewolfModule = {
       this.state.messages = [];
       this.state.isHost = false;
       this.state.isReady = false;
+      if (window.MpRoomHelper) MpRoomHelper.clearActiveRoom('werewolf');
       if (!skipConfirm) {
         this.renderView();
         App.showToast('已退出房間', 'info');
@@ -632,24 +639,39 @@ const WerewolfModule = {
       switch (data.type) {
         case 'PLAYER_JOIN':
           if (data.player.id === this.state.myPlayerId) return;
-          if (!this.state.players.some(p => p.id === data.player.id)) {
+          const existingJoiner = this.state.players.find(p => p.id === data.player.id);
+          if (!existingJoiner) {
             this.state.players.push(data.player);
             this.addSystemMessage(`${data.player.name} 加入了房間 👋`);
             App.showToast(`${data.player.name} 加入了房間`, 'info');
+          } else {
+            existingJoiner.name = data.player.name || existingJoiner.name;
+            if (this.state.gamePhase !== 'lobby') {
+              App.showToast(`${existingJoiner.name} 已重新連線回到遊戲 🔄`, 'info');
+            }
           }
           if (this.state.isHost) {
-            if (!this.state.isCustomRoles) {
-              this.state.selectedRoles = this.getRecommendedRoles(this.state.players.length);
+            if (this.state.gamePhase === 'lobby') {
+              if (!this.state.isCustomRoles) {
+                this.state.selectedRoles = this.getRecommendedRoles(this.state.players.length);
+              }
+              this.broadcast({
+                type: 'SYNC_STATE',
+                players: this.state.players,
+                hostId: this.state.myPlayerId,
+                selectedRoles: this.state.selectedRoles,
+                isCustomRoles: this.state.isCustomRoles
+              });
+            } else {
+              this.sendRejoinSnapshot(data.player.id);
             }
-            this.broadcast({
-              type: 'SYNC_STATE',
-              players: this.state.players,
-              hostId: this.state.myPlayerId,
-              selectedRoles: this.state.selectedRoles,
-              isCustomRoles: this.state.isCustomRoles
-            });
           }
           this.updateRoomUI();
+          break;
+
+        case 'REJOIN_GAME_SYNC':
+          if (data.targetPlayerId && data.targetPlayerId !== this.state.myPlayerId) return;
+          this.handleRejoinGameSync(data);
           break;
 
         case 'SYNC_STATE':
@@ -750,13 +772,17 @@ const WerewolfModule = {
 
         case 'REQUEST_SYNC':
           if (this.state.isHost) {
-            this.broadcast({
-              type: 'SYNC_STATE',
-              players: this.state.players,
-              hostId: this.state.myPlayerId,
-              selectedRoles: this.state.selectedRoles,
-              isCustomRoles: this.state.isCustomRoles
-            });
+            if (this.state.gamePhase !== 'lobby' && this.state.gameData && data.fromId) {
+              this.sendRejoinSnapshot(data.fromId);
+            } else {
+              this.broadcast({
+                type: 'SYNC_STATE',
+                players: this.state.players,
+                hostId: this.state.myPlayerId,
+                selectedRoles: this.state.selectedRoles,
+                isCustomRoles: this.state.isCustomRoles
+              });
+            }
           }
           break;
 
@@ -1090,6 +1116,8 @@ const WerewolfModule = {
 
     return `
       <div class="space-y-5 fade-in pb-16 pt-1">
+        ${window.MpRoomHelper ? MpRoomHelper.renderRejoinBanner('werewolf', "WerewolfModule.joinRoom('__CODE__')") : ''}
+
         <!-- Werewolf Hero Banner -->
         <div class="relative overflow-hidden rounded-3xl bg-gradient-to-br from-indigo-950 via-slate-900 to-violet-950 p-6 text-white shadow-xl shadow-indigo-950/40 border border-indigo-800/40">
           <div class="relative z-10">
@@ -2474,6 +2502,7 @@ const WerewolfModule = {
 
   handleGameOver(data) {
     this.clearGameTimer();
+    this.state.showOriginalRolePeek = false;
     this.state.gamePhase = 'result';
     this.state.gameData = {
       ...this.state.gameData,
@@ -2500,6 +2529,7 @@ const WerewolfModule = {
 
   handleResetGame() {
     this.clearGameTimer();
+    this.state.showOriginalRolePeek = false;
     this.state.gamePhase = 'lobby';
     this.state.gameData = null;
     this.state.isReady = false;
@@ -3050,6 +3080,225 @@ const WerewolfModule = {
     return `<div class="text-xs text-slate-400">閉眼睡覺中...</div>`;
   },
 
+  // =========================================================================
+  // Mid-Game Rejoin Snapshot (Host -> Rejoining Player, Strictly Privacy-Safe!)
+  // =========================================================================
+  sendRejoinSnapshot(targetPlayerId) {
+    if (!this.state.isHost || !this.state.gameData || !targetPlayerId) return;
+    const gd = this.state.gameData;
+    const phase = this.state.gamePhase;
+    const targetInitialRole = (gd.initialCards && gd.initialCards[targetPlayerId]) ? gd.initialCards[targetPlayerId] : null;
+
+    const payload = {
+      type: 'REJOIN_GAME_SYNC',
+      targetPlayerId,
+      players: this.state.players,
+      hostId: this.state.myPlayerId,
+      selectedRoles: this.state.selectedRoles,
+      isCustomRoles: this.state.isCustomRoles,
+      gamePhase: phase,
+      myInitialRole: targetInitialRole,
+      nightOrder: gd.nightOrder || [],
+      currentNightIndex: gd.currentNightIndex ?? -1,
+      currentNightRole: gd.currentNightRole || null,
+      totalNightSteps: (gd.nightOrder || []).length,
+      timerSeconds: gd.timerSeconds ?? 0,
+      confirmedPlayers: gd.confirmedPlayers || {},
+      confirmedCount: gd.confirmedCount || 0,
+      totalCount: gd.totalCount || this.state.players.length,
+      hasConfirmedCard: Boolean(gd.confirmedPlayers && gd.confirmedPlayers[targetPlayerId]),
+      endDayVotes: gd.endDayVotes || {},
+      claimedRoles: gd.claimedRoles || {},
+      hasVoted: Boolean(gd.votes && gd.votes[targetPlayerId]),
+      myVote: (gd.votes && gd.votes[targetPlayerId]) || null
+    };
+
+    // During night, only attach helperData if the rejoining player's ORIGINAL role is currently active
+    if (phase === 'night' && gd.currentNightRole && targetInitialRole === gd.currentNightRole) {
+      const roleId = gd.currentNightRole;
+      const helperData = { roleId, stepIndex: gd.currentNightIndex, totalSteps: (gd.nightOrder || []).length, duration: gd.timerSeconds || 12 };
+      if (roleId === 'werewolf') {
+        helperData.werewolfIds = Object.entries(gd.initialCards || {}).filter(([_, r]) => r === 'werewolf').map(([id]) => id);
+        if (helperData.werewolfIds.length === 1) helperData.centerCards = gd.centerCards;
+      } else if (roleId === 'minion') {
+        helperData.werewolfIds = Object.entries(gd.initialCards || {}).filter(([_, r]) => r === 'werewolf').map(([id]) => id);
+      } else if (roleId === 'mason') {
+        helperData.masonIds = Object.entries(gd.initialCards || {}).filter(([_, r]) => r === 'mason').map(([id]) => id);
+      } else if (roleId === 'seer') {
+        helperData.centerCards = gd.centerCards;
+        helperData.playerCards = { ...(gd.currentCards || {}) };
+      } else if (roleId === 'robber') {
+        helperData.playerCards = { ...(gd.currentCards || {}) };
+      } else if (roleId === 'drunk') {
+        helperData.centerCards = gd.centerCards;
+      } else if (roleId === 'insomniac') {
+        helperData.insomniacFinalRole = gd.currentCards ? gd.currentCards[targetPlayerId] : 'insomniac';
+      }
+      payload.nightHelperData = helperData;
+    }
+
+    // Only include final swapped roles & logs AFTER the game has officially ended!
+    if (phase === 'result') {
+      payload.resultData = {
+        initialCards: gd.initialCards,
+        finalCards: gd.finalCards || gd.currentCards,
+        centerCards: gd.centerCards,
+        initialCenterCards: gd.initialCenterCards,
+        votes: gd.votes,
+        voteCounts: gd.voteCounts,
+        executedPlayers: gd.executedPlayers,
+        winningTeam: gd.winningTeam,
+        winReason: gd.winReason,
+        nightLogs: gd.nightLogs
+      };
+    }
+
+    this.broadcast(payload);
+  },
+
+  handleRejoinGameSync(data) {
+    if (!data || !data.gamePhase) return;
+    this.clearGameTimer();
+    if (Array.isArray(data.players)) this.state.players = data.players;
+    if (data.selectedRoles) this.state.selectedRoles = data.selectedRoles;
+    if (data.isCustomRoles !== undefined) this.state.isCustomRoles = data.isCustomRoles;
+    this.state.isHost = (data.hostId === this.state.myPlayerId);
+    this.state.currentView = 'room';
+    this.state.gamePhase = data.gamePhase;
+    this.state.showOriginalRolePeek = false;
+
+    const baseGameData = {
+      phase: data.gamePhase,
+      myInitialRole: data.myInitialRole,
+      myCurrentRole: data.myInitialRole, // Strictly original role until result phase!
+      nightOrder: data.nightOrder || [],
+      currentNightIndex: data.currentNightIndex ?? -1,
+      currentNightRole: data.currentNightRole || null,
+      totalNightSteps: data.totalNightSteps || 0,
+      timerSeconds: data.timerSeconds ?? 0,
+      confirmedPlayers: data.confirmedPlayers || {},
+      confirmedCount: data.confirmedCount || 0,
+      totalCount: data.totalCount || this.state.players.length,
+      hasConfirmedCard: !!data.hasConfirmedCard,
+      cardFlipped: false,
+      endDayVotes: data.endDayVotes || {},
+      claimedRoles: data.claimedRoles || {},
+      hasVoted: !!data.hasVoted,
+      myVote: data.myVote || null,
+      selectedVoteTarget: data.myVote || null,
+      nightHelperData: data.nightHelperData || null,
+      hasActed: false,
+      actionResult: null
+    };
+
+    if (data.gamePhase === 'result' && data.resultData) {
+      this.state.gameData = { ...baseGameData, ...data.resultData };
+    } else {
+      this.state.gameData = baseGameData;
+    }
+
+    // Keep local visual timer ticking smoothly for day/voting/night
+    if (['day', 'voting', 'night'].includes(data.gamePhase) && (this.state.gameData.timerSeconds || 0) > 0) {
+      this._gameInterval = setInterval(() => {
+        if (!this.state.gameData || this.state.gameData.timerSeconds <= 0) {
+          this.clearGameTimer();
+          return;
+        }
+        this.state.gameData.timerSeconds--;
+        const timerEl = document.getElementById('game-phase-timer');
+        if (timerEl) {
+          if (this.state.gamePhase === 'day') {
+            const m = Math.floor(this.state.gameData.timerSeconds / 60);
+            const s = this.state.gameData.timerSeconds % 60;
+            timerEl.textContent = `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+          } else {
+            timerEl.textContent = `${this.state.gameData.timerSeconds}s`;
+          }
+        }
+      }, 1000);
+    }
+
+    App.showToast('🔄 已自動回到進行中的遊戲！', 'success');
+    this.renderView();
+  },
+
+  toggleOriginalRolePeek() {
+    this.state.showOriginalRolePeek = !this.state.showOriginalRolePeek;
+    if ('vibrate' in navigator) navigator.vibrate(15);
+    this.renderView();
+  },
+
+  // Strictly displays ONLY the player's original dealt role (myInitialRole), NEVER swapped/final role!
+  renderOriginalRolePeekCard() {
+    const initialRoleId = this.state.gameData?.myInitialRole;
+    if (!initialRoleId) return '';
+    const roleDef = this.getRoleDef(initialRoleId);
+    const isRevealed = !!this.state.showOriginalRolePeek;
+    const isWolfTeam = roleDef.team === 'werewolf';
+
+    return `
+      <div class="rounded-3xl bg-white dark:bg-slate-800/95 border border-slate-200/80 dark:border-slate-700/80 shadow-sm overflow-hidden">
+        <button
+          onclick="WerewolfModule.toggleOriginalRolePeek()"
+          class="tap-scale w-full px-4 py-3 flex items-center justify-between gap-2 text-left"
+        >
+          <div class="flex items-center gap-2.5 min-w-0">
+            <span class="w-8 h-8 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 flex items-center justify-center text-base shrink-0">
+              ${isRevealed ? '🙈' : '🃏'}
+            </span>
+            <div class="min-w-0">
+              <div class="text-xs font-black text-slate-800 dark:text-white truncate">
+                ${isRevealed ? '點擊隱藏我的原本身分' : '查看我的原本身分（僅自己可見）'}
+              </div>
+              <div class="text-[10px] text-slate-400 truncate">
+                只顯示發牌時的初始底牌，不包含夜晚被調換後的身分
+              </div>
+            </div>
+          </div>
+          <span class="px-2.5 py-1 rounded-full text-[10px] font-extrabold shrink-0 ${
+            isRevealed
+              ? 'bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-200'
+              : 'bg-indigo-600 text-white'
+          }">
+            ${isRevealed ? '隱藏' : '私密查看'}
+          </span>
+        </button>
+
+        ${isRevealed ? `
+          <div class="px-4 pb-4 pt-1 border-t border-slate-100 dark:border-slate-700/70 space-y-2.5">
+            <div class="p-3.5 rounded-2xl ${
+              isWolfTeam
+                ? 'bg-rose-50/80 dark:bg-rose-950/40 border border-rose-200/80 dark:border-rose-800/60'
+                : 'bg-indigo-50/80 dark:bg-indigo-950/40 border border-indigo-200/80 dark:border-indigo-800/60'
+            } flex items-center gap-3.5">
+              <div class="w-14 h-14 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/70 dark:border-slate-700 flex items-center justify-center p-1.5 shrink-0 shadow-xs">
+                <img src="${roleDef.image}" alt="${roleDef.name}" class="w-full h-full object-contain" />
+              </div>
+              <div class="min-w-0 space-y-1">
+                <div class="flex items-center gap-1.5 flex-wrap">
+                  <span class="text-sm font-black text-slate-900 dark:text-white">${roleDef.name}</span>
+                  <span class="px-2 py-0.5 rounded-full text-[9px] font-extrabold ${
+                    isWolfTeam
+                      ? 'bg-rose-600 text-white'
+                      : 'bg-indigo-600 text-white'
+                  }">
+                    ${isWolfTeam ? '🐺 狼人陣營' : '🛡️ 村民陣營'}
+                  </span>
+                </div>
+                <p class="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
+                  ${roleDef.desc}
+                </p>
+              </div>
+            </div>
+            <div class="text-[10px] font-bold text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/30 border border-amber-200/70 dark:border-amber-800/50 rounded-xl px-3 py-1.5">
+              📌 提醒：此處僅顯示開局時抽到的「原本身分」，若夜晚遭強盜／搗蛋鬼／酒鬼換牌不會在此揭露。
+            </div>
+          </div>
+        ` : ''}
+      </div>
+    `;
+  },
+
   // View: Day Discussion Phase
   renderDayPhase() {
     const timerSec = this.state.gameData?.timerSeconds ?? 180;
@@ -3102,6 +3351,9 @@ const WerewolfModule = {
             自由發言與邏輯推理，找出誰在夜裡調換了卡牌，並揪出潛伏的狼人！點選自己的頭像可宣稱身分。
           </p>
         </div>
+
+        <!-- Private Original Role Peek Card (Strictly original dealt role only!) -->
+        ${this.renderOriginalRolePeekCard()}
 
         <!-- Living Players Grid with Claimed Role and End Day Vote status -->
         <div class="rounded-3xl bg-white dark:bg-slate-800/90 p-4 border border-slate-100 dark:border-slate-800 shadow-sm space-y-3">
@@ -3345,6 +3597,9 @@ const WerewolfModule = {
             <span id="game-phase-timer">${timerSec}s</span>
           </div>
         </div>
+
+        <!-- Private Original Role Peek Card (Strictly original dealt role only!) -->
+        ${this.renderOriginalRolePeekCard()}
 
         <!-- Voting Prompt Card -->
         <div class="rounded-3xl bg-white dark:bg-slate-800/90 p-4 border border-slate-100 dark:border-slate-800 shadow-sm space-y-3">

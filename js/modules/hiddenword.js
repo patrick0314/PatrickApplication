@@ -453,7 +453,10 @@ const HiddenWordModule = {
       client.on('connect', () => {
         this.state.connected = true;
         this.state.connecting = false;
-        if (window.MpRoomHelper) MpRoomHelper.setConnectionState('hiddenword', 'connected');
+        if (window.MpRoomHelper) {
+          MpRoomHelper.setConnectionState('hiddenword', 'connected');
+          MpRoomHelper.saveActiveRoom('hiddenword', roomId, isHost);
+        }
         client.subscribe(`${baseTopic}/#`, { qos: 0 });
         this.publish('presence', {
           type: 'join',
@@ -562,6 +565,7 @@ const HiddenWordModule = {
     this.state.isHost = false;
     this.state.players = [];
     this.state.myPrivateSecret = '';
+    if (returnHome && window.MpRoomHelper) MpRoomHelper.clearActiveRoom('hiddenword');
     if (returnHome) {
       this.state.currentView = 'home';
       this.renderView();
@@ -664,9 +668,59 @@ const HiddenWordModule = {
           totalScore: 0,
           lastSeen: Date.now()
         });
-        if (this.state.isHost && this.state.currentView === 'mp_room') this.broadcastRoomConfig();
-        this.renderView();
       }
+      if (this.state.isHost && msg.type === 'join' && p.id !== this.state.myPlayerId) {
+        if (this.state.currentView === 'mp_room') {
+          this.broadcastRoomConfig();
+        } else if (this.state.currentView === 'mp_play' || this.state.currentView === 'mp_result') {
+          this.publish('rejoin_sync', {
+            targetId: p.id,
+            currentView: this.state.currentView,
+            turnOrder: this.state.turnOrder,
+            turnIndex: this.state.turnIndex,
+            roundPhase: this.state.roundPhase,
+            category: this.state.selectedCategory,
+            redlineThreshold: this.state.redlineThreshold,
+            maxHints: this.state.maxHints,
+            maxGuessesPerPlayer: this.state.maxGuessesPerPlayer,
+            hints: this.state.hints,
+            attackLog: this.state.attackLog,
+            guessCounts: this.state.guessCounts,
+            solvedPlayerIds: this.state.solvedPlayerIds,
+            redlineTriggered: this.state.redlineTriggered,
+            finalCountdownEnd: this.state.finalCountdownEnd || 0,
+            roundRevealData: this.state.roundRevealData,
+            players: this.state.players
+          });
+        }
+      }
+      if (!existing) this.renderView();
+      return;
+    }
+
+    if (channel === 'rejoin_sync') {
+      if (msg.targetId && msg.targetId !== this.state.myPlayerId) return;
+      this.state.turnOrder = msg.turnOrder || [];
+      this.state.turnIndex = msg.turnIndex || 0;
+      this.state.setterId = this.state.turnOrder[this.state.turnIndex] || '';
+      this.state.roundPhase = msg.roundPhase || 'hinting';
+      if (msg.category) this.state.selectedCategory = msg.category;
+      if (msg.redlineThreshold) this.state.redlineThreshold = msg.redlineThreshold;
+      if (msg.maxHints) this.state.maxHints = msg.maxHints;
+      if (msg.maxGuessesPerPlayer) this.state.maxGuessesPerPlayer = msg.maxGuessesPerPlayer;
+      this.state.hints = msg.hints || [];
+      this.state.attackLog = msg.attackLog || [];
+      this.state.guessCounts = msg.guessCounts || {};
+      this.state.solvedPlayerIds = msg.solvedPlayerIds || [];
+      this.state.redlineTriggered = !!msg.redlineTriggered;
+      this.state.roundRevealData = msg.roundRevealData || null;
+      if (Array.isArray(msg.players)) this.state.players = msg.players;
+      this.state.currentView = msg.currentView || 'mp_play';
+      if (this.state.roundPhase === 'final_guess' && msg.finalCountdownEnd > Date.now()) {
+        this.enterFinalGuessPhase(msg.finalCountdownEnd);
+      }
+      App.showToast('🔄 已自動回到進行中的關鍵字猜謎！', 'success');
+      this.renderView();
       return;
     }
 
@@ -1113,6 +1167,8 @@ const HiddenWordModule = {
         </div>
 
         ${this.renderAiStatusBannerHTML()}
+
+        ${window.MpRoomHelper ? MpRoomHelper.renderRejoinBanner('hiddenword', "HiddenWordModule.autoJoinRoom('__CODE__')") : ''}
 
         <!-- Multiplayer Attack/Defense PK Card -->
         <div class="p-4 rounded-3xl bg-gradient-to-br from-slate-900 via-rose-950 to-indigo-950 text-white shadow-lg shadow-rose-950/30 border border-rose-500/20 space-y-3">
